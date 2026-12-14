@@ -1,0 +1,42 @@
+import { Link, NavLink } from "react-router-dom";
+import { useAuth } from "../context/AuthContext.jsx";
+
+export default function Navbar() {
+  const { user, logout } = useAuth();
+
+  return (
+    <header className="top-nav">
+      <div className="top-nav-inner">
+        <Link to="/dashboard" className="nav-brand">
+          SyllabusPilot
+        </Link>
+
+        <nav className="nav-links" aria-label="Main navigation">
+          <NavLink
+            to="/dashboard"
+            className={({ isActive }) =>
+              isActive ? "nav-link active" : "nav-link"
+            }
+          >
+            Dashboard
+          </NavLink>
+          <NavLink
+            to="/settings"
+            className={({ isActive }) =>
+              isActive ? "nav-link active" : "nav-link"
+            }
+          >
+            Study Preferences
+          </NavLink>
+        </nav>
+
+        <div className="nav-user-area">
+          <span className="nav-user-name">{user?.name}</span>
+          <button type="button" className="secondary-button" onClick={logout}>
+            Log Out
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}
