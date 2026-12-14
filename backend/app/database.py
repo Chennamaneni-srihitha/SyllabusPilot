@@ -1,5 +1,7 @@
+from contextlib import contextmanager
+
 from sqlalchemy import create_engine, event, text
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
 
@@ -18,10 +20,10 @@ def _build_engine(database_url: str):
     if is_sqlite:
         @event.listens_for(db_engine, "connect")
         def _set_sqlite_connection_pragmas(dbapi_connection, _connection_record):
-            # Foreign-key enforcement in SQLite is connection-scoped and defaults to OFF,
-            # so it must be enabled every time a new connection is opened.
+            # Foreign-key enforcement and busy timeout are connection-scoped in SQLite.
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys = ON;")
+            cursor.execute("PRAGMA busy_timeout = 5000;")
             cursor.close()
 
     return db_engine
@@ -38,7 +40,6 @@ def init_db(target_engine=engine) -> None:
     stored in the database file header, so it only needs to be applied once at
     startup rather than on every connection.
     """
-    # Import ORM models so Base.metadata registers all tables before create_all().
     import app.models  # noqa: F401
 
     if target_engine.url.get_backend_name() == "sqlite":
@@ -55,3 +56,37 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+@contextmanager
+def immediate_transaction(db: Session):
+    """Run a write-locked SQLite transaction starting with BEGIN IMMEDIATE.
+
+    Ends any prior implicit read snapshot on `db`, acquires an immediate write
+    lock before ANY database query or write runs inside the block, and commits
+    or rolls back atomically.
+    """
+    bind = db.get_bind()
+    db.rollback()
+
+    if bind.dialect.name != "sqlite":
+        yield db
+        db.commit()
+        return
+
+    conn = bind.connect().execution_options(isolation_level="AUTOCOMMIT")
+    tx_session = Session(bind=conn, expire_on_commit=False)
+    try:
+        conn.exec_driver_sql("BEGIN IMMEDIATE;")
+        yield tx_session
+        tx_session.flush()
+        conn.exec_driver_sql("COMMIT;")
+    except Exception:
+        try:
+            conn.exec_driver_sql("ROLLBACK;")
+        except Exception:
+            pass
+        raise
+    finally:
+        tx_session.close()
+        conn.close()

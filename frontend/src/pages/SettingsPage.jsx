@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
 import Navbar from "../components/Navbar.jsx";
+import TimezoneSelect from "../components/TimezoneSelect.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
+import { normalizeTimeZone } from "../utils/datetime.js";
 
 export default function SettingsPage() {
   const { user, updatePreferences } = useAuth();
 
   const [name, setName] = useState(user?.name || "");
-  const [timezone, setTimezone] = useState(user?.timezone || "UTC");
+  const [timezone, setTimezone] = useState(
+    normalizeTimeZone(user?.timezone) || "UTC"
+  );
   const [weekdayMaxMinutes, setWeekdayMaxMinutes] = useState(
     user?.weekday_max_minutes ?? 180
   );
@@ -20,7 +24,7 @@ export default function SettingsPage() {
   useEffect(() => {
     if (!user) return;
     setName(user.name || "");
-    setTimezone(user.timezone || "UTC");
+    setTimezone(normalizeTimeZone(user.timezone) || "UTC");
     setWeekdayMaxMinutes(user.weekday_max_minutes ?? 180);
     setWeekendMaxMinutes(user.weekend_max_minutes ?? 240);
     setDefaultSessionMinutes(user.default_session_minutes ?? 50);
@@ -80,13 +84,10 @@ export default function SettingsPage() {
 
             <div className="form-field">
               <label htmlFor="pref-timezone">Timezone</label>
-              <input
+              <TimezoneSelect
                 id="pref-timezone"
-                type="text"
-                required
-                placeholder="e.g. America/New_York, Asia/Kolkata, UTC"
                 value={timezone}
-                onChange={(e) => setTimezone(e.target.value)}
+                onChange={setTimezone}
               />
             </div>
 

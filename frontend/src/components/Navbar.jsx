@@ -21,12 +21,28 @@ export default function Navbar() {
             Dashboard
           </NavLink>
           <NavLink
+            to="/courses"
+            className={({ isActive }) =>
+              isActive ? "nav-link active" : "nav-link"
+            }
+          >
+            Courses
+          </NavLink>
+          <NavLink
+            to="/tasks"
+            className={({ isActive }) =>
+              isActive ? "nav-link active" : "nav-link"
+            }
+          >
+            Tasks
+          </NavLink>
+          <NavLink
             to="/settings"
             className={({ isActive }) =>
               isActive ? "nav-link active" : "nav-link"
             }
           >
-            Study Preferences
+            Preferences
           </NavLink>
         </nav>
 

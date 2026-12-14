@@ -355,3 +355,88 @@ def test_google_signin_returns_503_when_not_configured(auth_client, monkeypatch)
 
     resp = client.post("/api/auth/google", json={"id_token": "some.google.token"})
     assert resp.status_code == 503
+
+
+def test_preferences_validate_iana_timezone_and_preserve_other_fields(auth_client):
+    client, _ = auth_client
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Priya Nair",
+            "email": "priya@college.edu",
+            "password": "Password123!",
+        },
+    ).json()
+    headers = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    # Set initial preferences
+    init_resp = client.patch(
+        "/api/users/me/preferences",
+        headers=headers,
+        json={"weekday_max_minutes": 210, "default_session_minutes": 45},
+    )
+    assert init_resp.status_code == 200
+
+    # Valid IANA timezone updates without resetting other saved preferences
+    tz_resp = client.patch(
+        "/api/users/me/preferences",
+        headers=headers,
+        json={"timezone": "Asia/Kolkata"},
+    )
+    assert tz_resp.status_code == 200
+    assert tz_resp.json()["timezone"] == "Asia/Kolkata"
+    assert tz_resp.json()["weekday_max_minutes"] == 210
+    assert tz_resp.json()["default_session_minutes"] == 45
+
+    # Invalid timezone identifiers are rejected with 422
+    for bad_tz in ("Mars/Olympus", "Invalid_Zone", "   "):
+        bad_resp = client.patch(
+            "/api/users/me/preferences",
+            headers=headers,
+            json={"timezone": bad_tz},
+        )
+        assert bad_resp.status_code == 422
+
+
+def test_asia_calcutta_normalizes_to_asia_kolkata_and_resolves_identically(auth_client):
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    client, SessionLocal = auth_client
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Rohan Verma",
+            "email": "rohan@college.edu",
+            "password": "Password123!",
+        },
+    ).json()
+    headers = {"Authorization": f"Bearer {reg['access_token']}"}
+
+    # Both identifiers resolve to the exact same offset in Python ZoneInfo
+    sample = datetime(2026, 7, 15, 12, 0, tzinfo=timezone.utc)
+    assert sample.astimezone(ZoneInfo("Asia/Calcutta")).utcoffset() == sample.astimezone(
+        ZoneInfo("Asia/Kolkata")
+    ).utcoffset()
+
+    # Sending Asia/Calcutta in PATCH normalizes to Asia/Kolkata
+    patch_resp = client.patch(
+        "/api/users/me/preferences",
+        headers=headers,
+        json={"timezone": "Asia/Calcutta", "weekday_max_minutes": 225},
+    )
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["timezone"] == "Asia/Kolkata"
+    assert patch_resp.json()["weekday_max_minutes"] == 225
+
+    # Existing DB row containing Asia/Calcutta normalizes safely on output too
+    with SessionLocal() as db:
+        user_row = db.query(User).filter(User.id == reg["user"]["id"]).first()
+        user_row.timezone = "Asia/Calcutta"
+        db.add(user_row)
+        db.commit()
+
+    me_resp = client.get("/api/auth/me", headers=headers)
+    assert me_resp.status_code == 200
+    assert me_resp.json()["timezone"] == "Asia/Kolkata"
+    assert me_resp.json()["weekday_max_minutes"] == 225

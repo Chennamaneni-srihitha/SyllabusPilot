@@ -1,6 +1,17 @@
 from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+
+TIMEZONE_ALIASES = {
+    "Asia/Calcutta": "Asia/Kolkata",
+}
+
+
+def normalize_timezone_identifier(value: str) -> str:
+    """Map legacy IANA aliases to the preferred canonical identifier."""
+    cleaned = value.strip()
+    return TIMEZONE_ALIASES.get(cleaned, cleaned)
 
 
 class RegisterRequest(BaseModel):
@@ -62,6 +73,11 @@ class UserOut(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    @field_validator("timezone")
+    @classmethod
+    def normalize_output_timezone(cls, value: str) -> str:
+        return normalize_timezone_identifier(value)
+
 
 class TokenResponse(BaseModel):
     """JWT access token response returned after login or registration."""
@@ -80,12 +96,41 @@ class PreferencesUpdate(BaseModel):
     weekend_max_minutes: int | None = Field(default=None, ge=30, le=720)
     default_session_minutes: int | None = Field(default=None, ge=15, le=180)
 
-    @field_validator("name", "timezone")
+    @field_validator("name")
     @classmethod
-    def validate_non_blank(cls, value: str | None) -> str | None:
+    def validate_non_blank_name(cls, value: str | None) -> str | None:
         if value is None:
-            return None
+            raise ValueError("name cannot be null.")
         cleaned = value.strip()
         if not cleaned:
-            raise ValueError("Field cannot be blank.")
+            raise ValueError("Name cannot be blank.")
         return cleaned
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_iana_timezone(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("timezone cannot be null.")
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Timezone cannot be blank.")
+        try:
+            ZoneInfo(cleaned)
+        except (ZoneInfoNotFoundError, ValueError, KeyError) as exc:
+            raise ValueError(
+                f"Invalid IANA timezone identifier: '{cleaned}'."
+            ) from exc
+        canonical = normalize_timezone_identifier(cleaned)
+        ZoneInfo(canonical)
+        return canonical
+
+    @model_validator(mode="after")
+    def reject_null_numeric_preferences(self):
+        for field_name in (
+            "weekday_max_minutes",
+            "weekend_max_minutes",
+            "default_session_minutes",
+        ):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null.")
+        return self

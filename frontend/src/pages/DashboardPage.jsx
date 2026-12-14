@@ -3,20 +3,57 @@ import { Link } from "react-router-dom";
 import { apiRequest } from "../api/client.js";
 import Navbar from "../components/Navbar.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
+import { formatUtcInTimeZone, resolveValidTimeZone } from "../utils/datetime.js";
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const [health, setHealth] = useState(null);
+  const activeTimeZone = resolveValidTimeZone(user?.timezone);
+
+  const [activeSemester, setActiveSemester] = useState(null);
+  const [courses, setCourses] = useState([]);
+  const [upcomingTasks, setUpcomingTasks] = useState([]);
+  const [loadingData, setLoadingData] = useState(true);
 
   useEffect(() => {
     const controller = new AbortController();
-    apiRequest("/api/health", {
-      signal: controller.signal,
-      skipUnauthorizedHandler: true,
-    })
-      .then((data) => setHealth(data))
-      .catch(() => setHealth(null));
 
+    async function loadDashboard() {
+      setLoadingData(true);
+      try {
+        const [semList, taskList] = await Promise.all([
+          apiRequest("/api/semesters", { signal: controller.signal }),
+          apiRequest("/api/tasks", { signal: controller.signal }),
+        ]);
+
+        const active = semList.find((s) => s.is_active) || semList[0] || null;
+        setActiveSemester(active);
+
+        if (active) {
+          const courseList = await apiRequest(
+            `/api/courses?semester_id=${active.id}`,
+            { signal: controller.signal }
+          );
+          setCourses(courseList);
+        } else {
+          setCourses([]);
+        }
+
+        setUpcomingTasks(
+          taskList.filter((t) => t.status !== "COMPLETED").slice(0, 5)
+        );
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          setCourses([]);
+          setUpcomingTasks([]);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoadingData(false);
+        }
+      }
+    }
+
+    loadDashboard();
     return () => controller.abort();
   }, []);
 
@@ -29,66 +66,128 @@ export default function DashboardPage() {
           <div>
             <h1>Welcome back, {user?.name}</h1>
             <p className="subtitle">
-              Your account is active and isolated under JWT authentication.
+              {activeSemester
+                ? `Active Semester: ${activeSemester.name} (${activeSemester.start_date} to ${activeSemester.end_date})`
+                : "Create your first semester and courses to start planning."}
             </p>
           </div>
-          <Link to="/settings" className="primary-button link-button">
-            Edit Study Preferences
-          </Link>
+          <div className="toolbar-actions">
+            <Link to="/courses" className="primary-button link-button">
+              Manage Courses
+            </Link>
+            <Link to="/settings" className="secondary-button link-button">
+              Preferences
+            </Link>
+          </div>
         </section>
 
-        <div className="dashboard-grid">
+        <div className="dashboard-grid section-spacer">
           <section className="card">
-            <h2 className="card-heading">Account Summary</h2>
-            <ul className="details-list">
-              <li className="details-row">
-                <span className="details-label">Email</span>
-                <span className="details-value">{user?.email}</span>
-              </li>
-              <li className="details-row">
-                <span className="details-label">Auth Provider</span>
-                <span className="details-value">{user?.auth_provider}</span>
-              </li>
-              <li className="details-row">
-                <span className="details-label">Timezone</span>
-                <span className="details-value">{user?.timezone}</span>
-              </li>
-              <li className="details-row">
-                <span className="details-label">Backend Status</span>
-                <span className="details-value">
-                  {health ? `${health.status} (${health.database})` : "Checking..."}
-                </span>
-              </li>
-            </ul>
+            <h2 className="card-heading">
+              Courses ({courses.length})
+            </h2>
+            {loadingData ? (
+              <p className="subtitle">Loading courses...</p>
+            ) : courses.length === 0 ? (
+              <p className="subtitle">
+                No courses in your active semester yet.{" "}
+                <Link to="/courses" className="text-link">
+                  Add a course
+                </Link>
+                .
+              </p>
+            ) : (
+              <ul className="item-list">
+                {courses.map((course) => (
+                  <li key={course.id} className="item-row">
+                    <div>
+                      <span
+                        className="course-code-badge"
+                        style={{ backgroundColor: course.color_hex }}
+                      >
+                        {course.code}
+                      </span>{" "}
+                      <Link
+                        to={`/courses/${course.id}`}
+                        className="text-link"
+                      >
+                        {course.title}
+                      </Link>
+                    </div>
+                    <span className="muted-meta">
+                      {course.completed_task_count}/{course.task_count} tasks
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           <section className="card">
-            <h2 className="card-heading">Daily Study Capacity</h2>
-            <ul className="details-list">
-              <li className="details-row">
-                <span className="details-label">Weekday Limit</span>
-                <span className="details-value">
-                  {user?.weekday_max_minutes} min / day
-                </span>
-              </li>
-              <li className="details-row">
-                <span className="details-label">Weekend Limit</span>
-                <span className="details-value">
-                  {user?.weekend_max_minutes} min / day
-                </span>
-              </li>
-              <li className="details-row">
-                <span className="details-label">Default Study Block</span>
-                <span className="details-value">
-                  {user?.default_session_minutes} min
-                </span>
-              </li>
-            </ul>
+            <h2 className="card-heading">
+              Upcoming Deadlines ({activeTimeZone})
+            </h2>
+            {loadingData ? (
+              <p className="subtitle">Loading deadlines...</p>
+            ) : upcomingTasks.length === 0 ? (
+              <p className="subtitle">
+                No open deadlines! Add assignments or exams inside a course.
+              </p>
+            ) : (
+              <ul className="item-list">
+                {upcomingTasks.map((task) => (
+                  <li key={task.id} className="item-row">
+                    <div>
+                      <div className="item-title">
+                        {task.course_code ? `${task.course_code}: ` : ""}
+                        {task.title}
+                      </div>
+                      <div className="muted-meta">
+                        {formatUtcInTimeZone(task.due_date, activeTimeZone)}
+                      </div>
+                    </div>
+                    <span className={`type-pill type-${task.task_type.toLowerCase()}`}>
+                      {task.task_type}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
             <p className="muted-note">
-              These limits will control your daily study schedule in Phase 3.
+              <Link to="/tasks" className="text-link">
+                View all tasks →
+              </Link>
             </p>
           </section>
         </div>
+
+        <section className="card">
+          <h2 className="card-heading">Daily Study Capacity</h2>
+          <ul className="details-list">
+            <li className="details-row">
+              <span className="details-label">Saved Timezone</span>
+              <span className="details-value">{activeTimeZone}</span>
+            </li>
+            <li className="details-row">
+              <span className="details-label">Weekday Limit</span>
+              <span className="details-value">
+                {user?.weekday_max_minutes} min / day
+              </span>
+            </li>
+            <li className="details-row">
+              <span className="details-label">Weekend Limit</span>
+              <span className="details-value">
+                {user?.weekend_max_minutes} min / day
+              </span>
+            </li>
+            <li className="details-row">
+              <span className="details-label">Default Study Block</span>
+              <span className="details-value">
+                {user?.default_session_minutes} min
+              </span>
+            </li>
+          </ul>
+        </section>
       </main>
     </div>
   );
