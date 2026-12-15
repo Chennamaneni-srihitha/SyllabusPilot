@@ -75,9 +75,12 @@ def create_course_topic(
     topic = SyllabusTopic(
         user_id=current_user.id,
         course_id=course_id,
+        unit_name=payload.unit_name,
         chapter_name=payload.chapter_name,
         title=payload.title,
+        subtopics=payload.subtopics,
         week_number=payload.week_number,
+        page_reference=payload.page_reference,
         order_index=payload.order_index,
         is_completed=payload.is_completed,
     )

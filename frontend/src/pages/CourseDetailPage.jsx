@@ -261,10 +261,18 @@ export default function CourseDetailPage() {
             <div className="two-col-layout">
               {/* Left Column: Syllabus Topics */}
               <section className="card">
-                <h2 className="card-heading">
-                  Syllabus Topics ({course.completed_topic_count}/
-                  {course.topic_count})
-                </h2>
+                <div className="section-header-row">
+                  <h2 className="card-heading">
+                    Syllabus Topics ({course.completed_topic_count}/
+                    {course.topic_count})
+                  </h2>
+                  <Link
+                    to={`/courses/${courseId}/syllabus-import`}
+                    className="secondary-button small-btn link-button"
+                  >
+                    Import Syllabus PDF
+                  </Link>
+                </div>
 
                 <form className="stack-form section-spacer" onSubmit={handleAddTopic}>
                   <div className="form-row">
@@ -334,11 +342,36 @@ export default function CourseDetailPage() {
                               {topic.title}
                             </div>
                             <div className="muted-meta">
-                              {topic.chapter_name || "General"}
-                              {topic.week_number
-                                ? ` • Week ${topic.week_number}`
-                                : ""}
+                              {[
+                                topic.unit_name,
+                                topic.chapter_name ||
+                                  (!topic.unit_name ? "General" : null),
+                                topic.week_number
+                                  ? `Week ${topic.week_number}`
+                                  : null,
+                                topic.page_reference
+                                  ? `Pages: ${topic.page_reference}`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" • ")}
                             </div>
+                            {Array.isArray(topic.subtopics) &&
+                              topic.subtopics.length > 0 && (
+                                <ul
+                                  className="topic-subtopics-chips"
+                                  aria-label="Subtopics"
+                                >
+                                  {topic.subtopics.map((subtopic, idx) => (
+                                    <li
+                                      key={`${topic.id}-sub-${idx}`}
+                                      className="topic-subtopic-chip"
+                                    >
+                                      {subtopic}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
                           </div>
                         </label>
                         <button

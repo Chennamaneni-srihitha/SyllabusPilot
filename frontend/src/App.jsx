@@ -9,6 +9,7 @@ import LoginPage from "./pages/LoginPage.jsx";
 import RegisterPage from "./pages/RegisterPage.jsx";
 import SchedulePage from "./pages/SchedulePage.jsx";
 import SettingsPage from "./pages/SettingsPage.jsx";
+import SyllabusImportPage from "./pages/SyllabusImportPage.jsx";
 import TasksPage from "./pages/TasksPage.jsx";
 
 const GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim();
@@ -49,6 +50,14 @@ function AppRoutes() {
             element={
               <ProtectedRoute>
                 <CourseDetailPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/courses/:courseId/syllabus-import"
+            element={
+              <ProtectedRoute>
+                <SyllabusImportPage />
               </ProtectedRoute>
             }
           />

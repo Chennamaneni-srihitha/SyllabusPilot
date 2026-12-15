@@ -49,3 +49,17 @@ class User(Base):
         passive_deletes=True,
         overlaps="course,study_sessions",
     )
+    syllabus_parse_drafts = relationship(
+        "SyllabusParseDraft",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        overlaps="course,syllabus_parse_drafts",
+    )
+    syllabus_imports = relationship(
+        "SyllabusImport",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        overlaps="course,syllabus_imports",
+    )

@@ -1,35 +1,64 @@
 export const API_BASE_URL =
-  import.meta.env.VITE_API_URL || "http://localhost:8000";
+  import.meta.env?.VITE_API_URL || "http://localhost:8000";
 
 const TOKEN_STORAGE_KEY = "syllabuspilot_token";
 
 let unauthorizedHandler = null;
+
+export class ApiError extends Error {
+  constructor(message, { status = 0, code = null, detail = null } = {}) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+  }
+}
 
 export function setUnauthorizedHandler(handler) {
   unauthorizedHandler = handler;
 }
 
 export function getStoredToken() {
+  if (typeof localStorage === "undefined") return null;
   return localStorage.getItem(TOKEN_STORAGE_KEY);
 }
 
 export function setStoredToken(token) {
+  if (typeof localStorage === "undefined") return;
   localStorage.setItem(TOKEN_STORAGE_KEY, token);
 }
 
 export function clearStoredToken() {
+  if (typeof localStorage === "undefined") return;
   localStorage.removeItem(TOKEN_STORAGE_KEY);
 }
 
-function formatApiError(data, fallbackMessage) {
-  if (!data) return fallbackMessage;
-  if (typeof data.detail === "string") return data.detail;
-  if (Array.isArray(data.detail) && data.detail.length > 0) {
-    return data.detail
-      .map((item) => item.msg || "Invalid input.")
-      .join(" ");
+function parseApiError(data, fallbackMessage) {
+  if (!data) {
+    return { message: fallbackMessage, code: null, detail: null };
   }
-  return fallbackMessage;
+  if (typeof data.detail === "string") {
+    return { message: data.detail, code: null, detail: data.detail };
+  }
+  if (Array.isArray(data.detail) && data.detail.length > 0) {
+    const message = data.detail
+      .map((item) => item?.msg || "Invalid input.")
+      .join(" ");
+    return { message, code: "VALIDATION_ERROR", detail: data.detail };
+  }
+  if (data.detail && typeof data.detail === "object") {
+    return {
+      message:
+        typeof data.detail.message === "string" && data.detail.message.trim()
+          ? data.detail.message
+          : fallbackMessage,
+      code:
+        typeof data.detail.code === "string" ? data.detail.code : null,
+      detail: data.detail,
+    };
+  }
+  return { message: fallbackMessage, code: null, detail: data.detail ?? null };
 }
 
 export async function apiRequest(path, options = {}) {
@@ -75,9 +104,15 @@ export async function apiRequest(path, options = {}) {
   }
 
   if (!response.ok) {
-    throw new Error(
-      formatApiError(data, `Request failed with status ${response.status}`)
+    const parsed = parseApiError(
+      data,
+      `Request failed with status ${response.status}`
     );
+    throw new ApiError(parsed.message, {
+      status: response.status,
+      code: parsed.code,
+      detail: parsed.detail,
+    });
   }
 
   return data;

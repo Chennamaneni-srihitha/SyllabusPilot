@@ -152,10 +152,36 @@ class CourseUpdate(BaseModel):
 # --- Syllabus Topic Schemas ---
 
 
+def _clean_optional_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _clean_subtopics(value: list[str] | None) -> list[str] | None:
+    if value is None:
+        return None
+    if len(value) > 15:
+        raise ValueError("A topic can have at most 15 subtopics.")
+    cleaned_items: list[str] = []
+    for item in value:
+        cleaned = item.strip()
+        if not cleaned:
+            continue
+        if len(cleaned) > 120:
+            raise ValueError("Each subtopic must be at most 120 characters.")
+        cleaned_items.append(cleaned)
+    return cleaned_items or None
+
+
 class TopicCreate(BaseModel):
+    unit_name: str | None = Field(default=None, max_length=160)
     chapter_name: str | None = Field(default=None, max_length=160)
     title: str = Field(min_length=1, max_length=200)
+    subtopics: list[str] | None = None
     week_number: int | None = Field(default=None, ge=1, le=52)
+    page_reference: str | None = Field(default=None, max_length=40)
     order_index: int = Field(default=0, ge=0)
     is_completed: bool = False
 
@@ -164,19 +190,24 @@ class TopicCreate(BaseModel):
     def validate_title(cls, value: str) -> str:
         return _clean_required_text(value, "Topic title")
 
-    @field_validator("chapter_name")
+    @field_validator("unit_name", "chapter_name", "page_reference")
     @classmethod
-    def normalize_chapter(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        return cleaned or None
+    def normalize_optional_fields(cls, value: str | None) -> str | None:
+        return _clean_optional_text(value)
+
+    @field_validator("subtopics")
+    @classmethod
+    def validate_subtopics(cls, value: list[str] | None) -> list[str] | None:
+        return _clean_subtopics(value)
 
 
 class TopicUpdate(BaseModel):
+    unit_name: str | None = Field(default=None, max_length=160)
     chapter_name: str | None = Field(default=None, max_length=160)
     title: str | None = Field(default=None, min_length=1, max_length=200)
+    subtopics: list[str] | None = None
     week_number: int | None = Field(default=None, ge=1, le=52)
+    page_reference: str | None = Field(default=None, max_length=40)
     order_index: int | None = Field(default=None, ge=0)
     is_completed: bool | None = None
 
@@ -187,13 +218,15 @@ class TopicUpdate(BaseModel):
             raise ValueError("Topic title cannot be null.")
         return _clean_required_text(value, "Topic title")
 
-    @field_validator("chapter_name")
+    @field_validator("unit_name", "chapter_name", "page_reference")
     @classmethod
-    def normalize_chapter(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        return cleaned or None
+    def normalize_optional_fields(cls, value: str | None) -> str | None:
+        return _clean_optional_text(value)
+
+    @field_validator("subtopics")
+    @classmethod
+    def validate_subtopics(cls, value: list[str] | None) -> list[str] | None:
+        return _clean_subtopics(value)
 
     @model_validator(mode="after")
     def reject_null_required_fields(self):
@@ -206,11 +239,15 @@ class TopicUpdate(BaseModel):
 class TopicOut(BaseModel):
     id: int
     course_id: int
+    unit_name: str | None = None
     chapter_name: str | None
     title: str
+    subtopics: list[str] | None = None
     week_number: int | None
+    page_reference: str | None = None
     order_index: int
     is_completed: bool
+    import_id: int | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

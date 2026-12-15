@@ -33,18 +33,66 @@ engine = _build_engine(settings.database_url)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
-def init_db(target_engine=engine) -> None:
-    """Initialize database-level settings and create tables.
+_SYLLABUS_TOPIC_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("unit_name", "VARCHAR(160)"),
+    ("subtopics", "JSON"),
+    ("page_reference", "VARCHAR(40)"),
+    (
+        "import_id",
+        "INTEGER REFERENCES syllabus_imports(id) ON DELETE SET NULL",
+    ),
+)
 
-    WAL (Write-Ahead Logging) is a persistent database-level SQLite setting
-    stored in the database file header, so it only needs to be applied once at
-    startup rather than on every connection.
+
+def _ensure_sqlite_columns(conn) -> None:
+    """Apply additive Phase 4 columns to pre-existing SQLite syllabus_topics tables."""
+    existing_cols = {
+        row[1]
+        for row in conn.exec_driver_sql("PRAGMA table_info(syllabus_topics);").fetchall()
+    }
+    if not existing_cols:
+        return
+
+    for column_name, column_def in _SYLLABUS_TOPIC_MIGRATION_COLUMNS:
+        if column_name not in existing_cols:
+            conn.exec_driver_sql(
+                f"ALTER TABLE syllabus_topics ADD COLUMN {column_name} {column_def};"
+            )
+
+
+def init_db(target_engine=engine) -> None:
+    """Initialize database-level settings, tables, and additive SQLite migrations.
+
+    WAL (Write-Ahead Logging) cannot be changed inside a transaction and is a
+    persistent database-level SQLite setting, so it runs before DDL setup.
+    For SQLite, Base.metadata.create_all and additive ALTER TABLE migrations run
+    together inside one explicit AUTOCOMMIT-backed BEGIN IMMEDIATE transaction
+    so partial DDL failures roll back cleanly.
     """
     import app.models  # noqa: F401
 
-    if target_engine.url.get_backend_name() == "sqlite":
+    is_sqlite = target_engine.url.get_backend_name() == "sqlite"
+    if is_sqlite:
         with target_engine.begin() as conn:
             conn.execute(text("PRAGMA journal_mode = WAL;"))
+
+        ddl_conn = target_engine.connect().execution_options(
+            isolation_level="AUTOCOMMIT"
+        )
+        try:
+            ddl_conn.exec_driver_sql("BEGIN IMMEDIATE;")
+            Base.metadata.create_all(bind=ddl_conn)
+            _ensure_sqlite_columns(ddl_conn)
+            ddl_conn.exec_driver_sql("COMMIT;")
+        except Exception:
+            try:
+                ddl_conn.exec_driver_sql("ROLLBACK;")
+            except Exception:
+                pass
+            raise
+        finally:
+            ddl_conn.close()
+        return
 
     Base.metadata.create_all(bind=target_engine)
 

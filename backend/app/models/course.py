@@ -70,3 +70,17 @@ class Course(Base):
         order_by="StudySession.scheduled_start",
         overlaps="study_sessions,user",
     )
+    syllabus_parse_drafts = relationship(
+        "SyllabusParseDraft",
+        back_populates="course",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        overlaps="syllabus_parse_drafts,user",
+    )
+    syllabus_imports = relationship(
+        "SyllabusImport",
+        back_populates="course",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        overlaps="syllabus_imports,user",
+    )

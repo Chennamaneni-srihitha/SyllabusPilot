@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 1440
     google_client_id: str = ""
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_timeout_seconds: int = 45
+    max_syllabus_pdf_mb: int = 10
+    syllabus_draft_ttl_minutes: int = 120
 
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",

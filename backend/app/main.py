@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db, init_db
-from app.routers import auth, courses, schedule, semesters, tasks, topics, users
+from app.routers import auth, courses, schedule, semesters, syllabus, tasks, topics, users
 
 
 @asynccontextmanager
@@ -37,6 +37,7 @@ app.include_router(users.router)
 app.include_router(semesters.router)
 app.include_router(courses.router)
 app.include_router(topics.router)
+app.include_router(syllabus.router)
 app.include_router(tasks.router)
 app.include_router(schedule.router)
 
