@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session, joinedload
 
@@ -7,6 +9,11 @@ from app.models.course import Course
 from app.models.syllabus_topic import SyllabusTopic
 from app.models.user import User
 from app.schemas.academic import TaskCreate, TaskOut, TaskStatus, TaskUpdate
+from app.services.analytics import (
+    TaskCoverageRollup,
+    build_task_out,
+    get_task_coverage_map,
+)
 from app.utils.security import get_current_user
 
 router = APIRouter(prefix="/api/tasks", tags=["Academic Tasks"])
@@ -64,26 +71,6 @@ def _get_owned_task(db: Session, user_id: int, task_id: int) -> AcademicTask:
     return task
 
 
-def _serialize_task(task: AcademicTask, course: Course | None = None) -> TaskOut:
-    resolved_course = course or task.course
-    return TaskOut(
-        id=task.id,
-        course_id=task.course_id,
-        topic_id=task.topic_id,
-        title=task.title,
-        task_type=task.task_type,
-        due_date=task.due_date,
-        estimated_minutes=task.estimated_minutes,
-        weight_percent=task.weight_percent,
-        difficulty_override=task.difficulty_override,
-        status=task.status,
-        created_at=task.created_at,
-        course_code=resolved_course.code if resolved_course else None,
-        course_title=resolved_course.title if resolved_course else None,
-        course_color_hex=resolved_course.color_hex if resolved_course else None,
-    )
-
-
 @router.get("", response_model=list[TaskOut])
 def list_tasks(
     semester_id: int | None = Query(default=None, gt=0),
@@ -93,6 +80,7 @@ def list_tasks(
     db: Session = Depends(get_db),
 ):
     """List academic tasks for the authenticated student, ordered by due date."""
+    now_utc = datetime.now(timezone.utc)
     query = (
         db.query(AcademicTask)
         .join(Course, AcademicTask.course_id == Course.id)
@@ -108,7 +96,16 @@ def list_tasks(
         query = query.filter(AcademicTask.status == status_filter)
 
     tasks = query.order_by(AcademicTask.due_date.asc(), AcademicTask.id.asc()).all()
-    return [_serialize_task(task) for task in tasks]
+    coverage_map = get_task_coverage_map(
+        db,
+        current_user.id,
+        [task.id for task in tasks],
+        now_utc=now_utc,
+    )
+    return [
+        build_task_out(task, coverage=coverage_map.get(task.id))
+        for task in tasks
+    ]
 
 
 @router.post("", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
@@ -140,7 +137,7 @@ def create_task(
     db.add(task)
     db.commit()
     db.refresh(task)
-    return _serialize_task(task, course=course)
+    return build_task_out(task, course=course, coverage=TaskCoverageRollup())
 
 
 @router.patch("/{task_id}", response_model=TaskOut)
@@ -151,6 +148,7 @@ def update_task(
     db: Session = Depends(get_db),
 ):
     """Update a task while revalidating merged course/topic ownership and consistency."""
+    now_utc = datetime.now(timezone.utc)
     task = _get_owned_task(db, current_user.id, task_id)
     updates = payload.model_dump(exclude_unset=True)
 
@@ -170,7 +168,13 @@ def update_task(
     db.add(task)
     db.commit()
     db.refresh(task)
-    return _serialize_task(task, course=course)
+    coverage_map = get_task_coverage_map(
+        db,
+        current_user.id,
+        [task.id],
+        now_utc=now_utc,
+    )
+    return build_task_out(task, course=course, coverage=coverage_map.get(task.id))
 
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)

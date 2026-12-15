@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session, selectinload
 
@@ -10,7 +12,11 @@ from app.schemas.academic import (
     CourseDetailOut,
     CourseOut,
     CourseUpdate,
-    TaskOut,
+)
+from app.services.analytics import (
+    TaskCoverageRollup,
+    build_task_out,
+    get_task_coverage_map,
 )
 from app.utils.security import get_current_user
 
@@ -63,25 +69,14 @@ def _serialize_course_summary(course: Course) -> CourseOut:
     )
 
 
-def _serialize_course_detail(course: Course) -> CourseDetailOut:
+def _serialize_course_detail(
+    course: Course,
+    coverage_map: dict[int, TaskCoverageRollup] | None = None,
+) -> CourseDetailOut:
     summary = _serialize_course_summary(course)
+    resolved_map = coverage_map or {}
     tasks_out = [
-        TaskOut(
-            id=task.id,
-            course_id=task.course_id,
-            topic_id=task.topic_id,
-            title=task.title,
-            task_type=task.task_type,
-            due_date=task.due_date,
-            estimated_minutes=task.estimated_minutes,
-            weight_percent=task.weight_percent,
-            difficulty_override=task.difficulty_override,
-            status=task.status,
-            created_at=task.created_at,
-            course_code=course.code,
-            course_title=course.title,
-            course_color_hex=course.color_hex,
-        )
+        build_task_out(task, course=course, coverage=resolved_map.get(task.id))
         for task in course.tasks
     ]
     return CourseDetailOut(
@@ -141,8 +136,15 @@ def get_course_detail(
     db: Session = Depends(get_db),
 ):
     """Fetch a single owned course with its ordered topics and tasks."""
+    now_utc = datetime.now(timezone.utc)
     course = _get_owned_course(db, current_user.id, course_id)
-    return _serialize_course_detail(course)
+    coverage_map = get_task_coverage_map(
+        db,
+        current_user.id,
+        [task.id for task in course.tasks],
+        now_utc=now_utc,
+    )
+    return _serialize_course_detail(course, coverage_map=coverage_map)
 
 
 @router.patch("/{course_id}", response_model=CourseOut)

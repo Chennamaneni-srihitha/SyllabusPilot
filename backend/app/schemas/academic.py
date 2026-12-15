@@ -331,6 +331,15 @@ class TaskOut(BaseModel):
     course_code: str | None = None
     course_title: str | None = None
     course_color_hex: str | None = None
+    # Derived study-session rollups (read-only; never persisted):
+    # - completed_minutes: finished StudySession minutes (status == "COMPLETED")
+    # - planned_minutes: upcoming/in-progress PLANNED coverage (scheduled_end > now_utc)
+    # - remaining_minutes: max(0, estimated_minutes - completed_minutes) when open, else 0
+    # - coverage_percent: (completed_minutes + planned_minutes) / estimated_minutes * 100 (capped at 100.0)
+    completed_minutes: int = 0
+    planned_minutes: int = 0
+    remaining_minutes: int = 0
+    coverage_percent: float = 0.0
 
     model_config = ConfigDict(from_attributes=True)
 
