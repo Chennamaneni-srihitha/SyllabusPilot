@@ -7,7 +7,17 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db, init_db
-from app.routers import auth, courses, schedule, semesters, syllabus, tasks, topics, users
+from app.routers import (
+    analytics,
+    auth,
+    courses,
+    schedule,
+    semesters,
+    syllabus,
+    tasks,
+    topics,
+    users,
+)
 
 
 @asynccontextmanager
@@ -41,6 +51,7 @@ app.include_router(topics.router)
 app.include_router(syllabus.router)
 app.include_router(tasks.router)
 app.include_router(schedule.router)
+app.include_router(analytics.router)
 
 
 @app.get("/api/health")
