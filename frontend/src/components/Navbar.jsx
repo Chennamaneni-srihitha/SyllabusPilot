@@ -45,6 +45,14 @@ export default function Navbar() {
             Tasks
           </NavLink>
           <NavLink
+            to="/analytics"
+            className={({ isActive }) =>
+              isActive ? "nav-link active" : "nav-link"
+            }
+          >
+            Analytics
+          </NavLink>
+          <NavLink
             to="/settings"
             className={({ isActive }) =>
               isActive ? "nav-link active" : "nav-link"

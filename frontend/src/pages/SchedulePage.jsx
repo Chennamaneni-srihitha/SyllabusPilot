@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { getWorkloadHealth } from "../api/analytics.js";
 import { apiRequest } from "../api/client.js";
 import {
   downloadScheduleIcs,
@@ -7,6 +8,7 @@ import {
   triggerBlobDownload,
 } from "../api/schedule.js";
 import Navbar from "../components/Navbar.jsx";
+import WorkloadHealthCard from "../components/WorkloadHealthCard.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import {
   addDaysToDateKey,
@@ -64,6 +66,9 @@ export default function SchedulePage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [needsRebalanceHint, setNeedsRebalanceHint] = useState(false);
+  const [workloadHealth, setWorkloadHealth] = useState(null);
+  const [loadingHealth, setLoadingHealth] = useState(true);
+  const [healthError, setHealthError] = useState("");
 
   useEffect(() => {
     setWeekStartKey(todayKey);
@@ -85,23 +90,38 @@ export default function SchedulePage() {
 
   const loadSchedule = useCallback(async () => {
     setLoading(true);
+    setLoadingHealth(true);
     setError("");
+    setHealthError("");
     const weekEndKey = addDaysToDateKey(weekStartKey, 6);
 
-    try {
-      const [todayData, rangeData] = await Promise.all([
-        apiRequest("/api/schedule/today"),
-        apiRequest(
-          `/api/schedule?start_date=${weekStartKey}&end_date=${weekEndKey}`
-        ),
-      ]);
-      setTodaySummary(todayData);
-      setWeekSessions(rangeData);
-    } catch (err) {
-      setError(err.message || "Failed to load study schedule.");
-    } finally {
-      setLoading(false);
+    const [todayRes, rangeRes, healthRes] = await Promise.allSettled([
+      apiRequest("/api/schedule/today"),
+      apiRequest(
+        `/api/schedule?start_date=${weekStartKey}&end_date=${weekEndKey}`
+      ),
+      getWorkloadHealth(),
+    ]);
+
+    if (todayRes.status === "fulfilled" && rangeRes.status === "fulfilled") {
+      setTodaySummary(todayRes.value);
+      setWeekSessions(rangeRes.value);
+    } else {
+      const firstErr =
+        todayRes.status === "rejected" ? todayRes.reason : rangeRes.reason;
+      setError(firstErr?.message || "Failed to load study schedule.");
     }
+
+    if (healthRes.status === "fulfilled") {
+      setWorkloadHealth(healthRes.value);
+    } else {
+      setHealthError(
+        healthRes.reason?.message || "Could not load live workload health."
+      );
+    }
+
+    setLoading(false);
+    setLoadingHealth(false);
   }, [weekStartKey]);
 
   useEffect(() => {
@@ -558,6 +578,15 @@ export default function SchedulePage() {
             </ul>
           </section>
         )}
+
+        {/* Persistent Live Workload Health */}
+        <WorkloadHealthCard
+          health={workloadHealth}
+          loading={loadingHealth}
+          error={healthError}
+          compact
+          showActions={false}
+        />
 
         {/* Today's Plan */}
         <section className="card section-spacer">

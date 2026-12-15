@@ -2,6 +2,7 @@ import { GoogleOAuthProvider } from "@react-oauth/google";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import ProtectedRoute from "./components/ProtectedRoute.jsx";
 import { AuthProvider } from "./context/AuthContext.jsx";
+import AnalyticsPage from "./pages/AnalyticsPage.jsx";
 import CourseDetailPage from "./pages/CourseDetailPage.jsx";
 import CoursesPage from "./pages/CoursesPage.jsx";
 import DashboardPage from "./pages/DashboardPage.jsx";
@@ -66,6 +67,14 @@ function AppRoutes() {
             element={
               <ProtectedRoute>
                 <TasksPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/analytics"
+            element={
+              <ProtectedRoute>
+                <AnalyticsPage />
               </ProtectedRoute>
             }
           />

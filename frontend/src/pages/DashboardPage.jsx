@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import {
+  formatMinutesDuration,
+  getStudyAnalytics,
+  getWorkloadHealth,
+} from "../api/analytics.js";
 import { apiRequest } from "../api/client.js";
 import Navbar from "../components/Navbar.jsx";
+import WorkloadHealthCard from "../components/WorkloadHealthCard.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { formatUtcInTimeZone, resolveValidTimeZone } from "../utils/datetime.js";
 
@@ -15,10 +21,16 @@ export default function DashboardPage() {
   const [todayPlan, setTodayPlan] = useState(null);
   const [loadingData, setLoadingData] = useState(true);
 
+  const [workloadHealth, setWorkloadHealth] = useState(null);
+  const [analyticsSummary, setAnalyticsSummary] = useState(null);
+  const [loadingAnalytics, setLoadingAnalytics] = useState(true);
+  const [healthError, setHealthError] = useState("");
+  const [summaryError, setSummaryError] = useState("");
+
   useEffect(() => {
     const controller = new AbortController();
 
-    async function loadDashboard() {
+    async function loadCoreDashboard() {
       setLoadingData(true);
       try {
         const [semList, taskList, todaySchedule] = await Promise.all([
@@ -57,7 +69,40 @@ export default function DashboardPage() {
       }
     }
 
-    loadDashboard();
+    async function loadAnalyticsOverview() {
+      setLoadingAnalytics(true);
+      setHealthError("");
+      setSummaryError("");
+      const [healthRes, summaryRes] = await Promise.allSettled([
+        getWorkloadHealth({}, { signal: controller.signal }),
+        getStudyAnalytics({ weeks: 4 }, { signal: controller.signal }),
+      ]);
+
+      if (controller.signal.aborted) return;
+
+      if (healthRes.status === "fulfilled") {
+        setWorkloadHealth(healthRes.value);
+      } else if (healthRes.reason?.name !== "AbortError") {
+        setWorkloadHealth(null);
+        setHealthError(
+          healthRes.reason?.message || "Could not load workload health."
+        );
+      }
+
+      if (summaryRes.status === "fulfilled") {
+        setAnalyticsSummary(summaryRes.value);
+      } else if (summaryRes.reason?.name !== "AbortError") {
+        setAnalyticsSummary(null);
+        setSummaryError(
+          summaryRes.reason?.message || "Could not load study summary."
+        );
+      }
+
+      setLoadingAnalytics(false);
+    }
+
+    loadCoreDashboard();
+    loadAnalyticsOverview();
     return () => controller.abort();
   }, []);
 
@@ -87,6 +132,70 @@ export default function DashboardPage() {
             </Link>
           </div>
         </section>
+
+        <WorkloadHealthCard
+          health={workloadHealth}
+          loading={loadingAnalytics}
+          error={healthError}
+        />
+
+        {(analyticsSummary || summaryError) && (
+          <section className="card section-spacer" aria-label="Study and Task Overview">
+            <div className="toolbar-row section-spacer">
+              <div>
+                <h2 className="card-heading">Task &amp; Study Progress (Last 4 Weeks)</h2>
+                <p className="muted-meta">
+                  {analyticsSummary?.scope_semester_name
+                    ? `Scoped to ${analyticsSummary.scope_semester_name}`
+                    : "All courses"}
+                </p>
+              </div>
+              <Link to="/analytics" className="text-link">
+                View full analytics →
+              </Link>
+            </div>
+
+            {summaryError ? (
+              <div className="status-banner error">{summaryError}</div>
+            ) : (
+              <div className="kpi-grid">
+                <div className="kpi-tile">
+                  <div className="kpi-label">Tasks Completed</div>
+                  <div className="kpi-value">
+                    {analyticsSummary.task_summary.completed_tasks}/
+                    {analyticsSummary.task_summary.total_tasks}
+                  </div>
+                  <div className="muted-meta">
+                    {analyticsSummary.task_summary.pending_tasks} pending •{" "}
+                    {analyticsSummary.task_summary.overdue_tasks} overdue
+                  </div>
+                </div>
+
+                <div className="kpi-tile">
+                  <div className="kpi-label">Study Time (4w)</div>
+                  <div className="kpi-value">
+                    {formatMinutesDuration(analyticsSummary.completed_minutes)}
+                  </div>
+                  <div className="muted-meta">
+                    {formatMinutesDuration(analyticsSummary.planned_minutes)} planned •{" "}
+                    {analyticsSummary.adherence_percent}% adherence
+                  </div>
+                </div>
+
+                <div className="kpi-tile">
+                  <div className="kpi-label">Study Streak</div>
+                  <div className="kpi-value">
+                    {analyticsSummary.streak.current_streak_days} day(s)
+                  </div>
+                  <div className="muted-meta">
+                    Best: {analyticsSummary.streak.longest_streak_days} day(s) •{" "}
+                    {analyticsSummary.streak.consistency_percent}% active
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         <section className="card section-spacer">
           <div className="toolbar-row section-spacer">
@@ -181,7 +290,8 @@ export default function DashboardPage() {
                       </Link>
                     </div>
                     <span className="muted-meta">
-                      {course.completed_task_count}/{course.task_count} tasks
+                      {course.completed_task_count}/{course.task_count} tasks •{" "}
+                      {course.completed_topic_count}/{course.topic_count} topics
                     </span>
                   </li>
                 ))}

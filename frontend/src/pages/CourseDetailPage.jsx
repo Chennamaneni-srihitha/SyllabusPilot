@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { isTaskOverdue } from "../api/analytics.js";
 import { apiRequest } from "../api/client.js";
 import Navbar from "../components/Navbar.jsx";
+import TaskCoverageBar from "../components/TaskCoverageBar.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import {
   formatUtcInTimeZone,
@@ -582,6 +584,9 @@ export default function CourseDetailPage() {
                             <span className={`type-pill type-${task.task_type.toLowerCase()}`}>
                               {task.task_type}
                             </span>
+                            {isTaskOverdue(task) && (
+                              <span className="overdue-pill">OVERDUE</span>
+                            )}
                             <span
                               className={
                                 task.status === "COMPLETED"
@@ -599,6 +604,7 @@ export default function CourseDetailPage() {
                             {task.estimated_minutes} min est •{" "}
                             {task.weight_percent}% weight
                           </div>
+                          <TaskCoverageBar task={task} />
                         </div>
 
                         <div className="task-controls">
