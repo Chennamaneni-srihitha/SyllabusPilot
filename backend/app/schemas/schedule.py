@@ -11,10 +11,22 @@ class ScheduleGenerateRequest(BaseModel):
     """Parameters controlling deterministic schedule generation/rebalancing."""
 
     semester_id: int | None = Field(default=None, gt=0)
-    horizon_days: int = Field(default=21, ge=1, le=60)
-    break_minutes: int = Field(default=10, ge=0, le=30)
-    weekday_start_hour: int = Field(default=18, ge=0, le=23)
-    weekend_start_hour: int = Field(default=10, ge=0, le=23)
+    horizon_days: int | None = Field(default=None, ge=1, le=60)
+    break_minutes: int | None = Field(default=None, ge=0, le=30)
+    weekday_start_hour: int | None = Field(default=None, ge=0, le=23)
+    weekend_start_hour: int | None = Field(default=None, ge=0, le=23)
+
+    @model_validator(mode="after")
+    def reject_null_schedule_options(self):
+        for field_name in (
+            "horizon_days",
+            "break_minutes",
+            "weekday_start_hour",
+            "weekend_start_hour",
+        ):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null.")
+        return self
 
 
 class SessionDaySegmentOut(BaseModel):

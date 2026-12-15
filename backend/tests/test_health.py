@@ -68,3 +68,21 @@ def test_cors_allows_configured_frontend_origin(client):
 
     assert response.status_code == 200
     assert response.headers.get("access-control-allow-origin") == settings.frontend_url
+
+
+def test_cors_exposes_content_disposition_header(client):
+    test_client, _ = client
+    response = test_client.get(
+        "/api/health",
+        headers={"Origin": settings.frontend_url},
+    )
+
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == settings.frontend_url
+    assert response.headers.get("access-control-allow-credentials") == "true"
+    exposed_headers = [
+        h.strip().lower()
+        for h in response.headers.get("access-control-expose-headers", "").split(",")
+        if h.strip()
+    ]
+    assert "content-disposition" in exposed_headers

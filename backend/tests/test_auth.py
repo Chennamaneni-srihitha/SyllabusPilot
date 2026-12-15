@@ -440,3 +440,71 @@ def test_asia_calcutta_normalizes_to_asia_kolkata_and_resolves_identically(auth_
     assert me_resp.status_code == 200
     assert me_resp.json()["timezone"] == "Asia/Kolkata"
     assert me_resp.json()["weekday_max_minutes"] == 225
+
+
+def test_scheduling_preferences_defaults_validation_and_null_rejection(auth_client):
+    client, _ = auth_client
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Scheduling Student",
+            "email": "schedprefs@college.edu",
+            "password": "Password123!",
+        },
+    )
+    assert reg.status_code == 201
+    reg_user = reg.json()["user"]
+    assert reg_user["weekday_start_hour"] == 18
+    assert reg_user["weekend_start_hour"] == 10
+    assert reg_user["default_break_minutes"] == 10
+    assert reg_user["default_horizon_days"] == 21
+
+    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+    # Partial update preserves other preferences and persists all 4 new fields.
+    update_resp = client.patch(
+        "/api/users/me/preferences",
+        headers=headers,
+        json={
+            "weekday_start_hour": 8,
+            "weekend_start_hour": 11,
+            "default_break_minutes": 15,
+            "default_horizon_days": 14,
+        },
+    )
+    assert update_resp.status_code == 200
+    updated = update_resp.json()
+    assert updated["weekday_start_hour"] == 8
+    assert updated["weekend_start_hour"] == 11
+    assert updated["default_break_minutes"] == 15
+    assert updated["default_horizon_days"] == 14
+    assert updated["weekday_max_minutes"] == 180
+    assert updated["default_session_minutes"] == 50
+
+    me_resp = client.get("/api/auth/me", headers=headers)
+    assert me_resp.status_code == 200
+    assert me_resp.json()["weekday_start_hour"] == 8
+    assert me_resp.json()["default_horizon_days"] == 14
+
+    # Reject explicit null values and out-of-range values.
+    invalid_payloads = [
+        {"weekday_start_hour": None},
+        {"weekend_start_hour": None},
+        {"default_break_minutes": None},
+        {"default_horizon_days": None},
+        {"weekday_start_hour": -1},
+        {"weekday_start_hour": 24},
+        {"weekend_start_hour": -1},
+        {"weekend_start_hour": 24},
+        {"default_break_minutes": -1},
+        {"default_break_minutes": 31},
+        {"default_horizon_days": 0},
+        {"default_horizon_days": 61},
+    ]
+    for bad_payload in invalid_payloads:
+        bad_resp = client.patch(
+            "/api/users/me/preferences",
+            headers=headers,
+            json=bad_payload,
+        )
+        assert bad_resp.status_code == 422, f"Expected 422 for {bad_payload}"

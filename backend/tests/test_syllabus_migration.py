@@ -215,6 +215,13 @@ def test_phase4_migration_preserves_phase3_data_and_is_idempotent(tmp_path):
         assert {"unit_name", "subtopics", "page_reference", "import_id"}.issubset(
             topic_columns
         )
+        user_columns = {col["name"] for col in inspector.get_columns("users")}
+        assert {
+            "weekday_start_hour",
+            "weekend_start_hour",
+            "default_break_minutes",
+            "default_horizon_days",
+        }.issubset(user_columns)
 
         with Session(migrated_engine) as session:
             journal_mode = session.execute(text("PRAGMA journal_mode;")).scalar_one()
@@ -228,6 +235,10 @@ def test_phase4_migration_preserves_phase3_data_and_is_idempotent(tmp_path):
             study_session = session.get(StudySession, 3000)
 
             assert user is not None and user.email == "student@example.edu"
+            assert user.weekday_start_hour == 18
+            assert user.weekend_start_hour == 10
+            assert user.default_break_minutes == 10
+            assert user.default_horizon_days == 21
             assert semester is not None and semester.name == "Fall 2026"
             assert course is not None and course.code == "CS301"
             assert topic is not None
@@ -305,6 +316,9 @@ def test_phase4_migration_rolls_back_tables_and_columns_on_ddl_failure(
     try:
         def _partially_failing_ensure(conn):
             conn.exec_driver_sql(
+                "ALTER TABLE users ADD COLUMN weekday_start_hour INTEGER NOT NULL DEFAULT 18;"
+            )
+            conn.exec_driver_sql(
                 "ALTER TABLE syllabus_topics ADD COLUMN unit_name VARCHAR(160);"
             )
             raise RuntimeError("Simulated mid-migration DDL failure")
@@ -325,6 +339,9 @@ def test_phase4_migration_rolls_back_tables_and_columns_on_ddl_failure(
         topic_columns = {col["name"] for col in inspector.get_columns("syllabus_topics")}
         assert "unit_name" not in topic_columns
         assert "subtopics" not in topic_columns
+        user_columns = {col["name"] for col in inspector.get_columns("users")}
+        assert "weekday_start_hour" not in user_columns
+        assert "default_horizon_days" not in user_columns
 
         # Existing rows must still be untouched.
         with Session(failing_engine) as session:

@@ -33,31 +33,42 @@ engine = _build_engine(settings.database_url)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
-_SYLLABUS_TOPIC_MIGRATION_COLUMNS: tuple[tuple[str, str], ...] = (
-    ("unit_name", "VARCHAR(160)"),
-    ("subtopics", "JSON"),
-    ("page_reference", "VARCHAR(40)"),
-    (
-        "import_id",
-        "INTEGER REFERENCES syllabus_imports(id) ON DELETE SET NULL",
+_SQLITE_ADDITIVE_MIGRATIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    "users": (
+        ("weekday_start_hour", "INTEGER NOT NULL DEFAULT 18"),
+        ("weekend_start_hour", "INTEGER NOT NULL DEFAULT 10"),
+        ("default_break_minutes", "INTEGER NOT NULL DEFAULT 10"),
+        ("default_horizon_days", "INTEGER NOT NULL DEFAULT 21"),
     ),
-)
+    "syllabus_topics": (
+        ("unit_name", "VARCHAR(160)"),
+        ("subtopics", "JSON"),
+        ("page_reference", "VARCHAR(40)"),
+        (
+            "import_id",
+            "INTEGER REFERENCES syllabus_imports(id) ON DELETE SET NULL",
+        ),
+    ),
+}
 
 
 def _ensure_sqlite_columns(conn) -> None:
-    """Apply additive Phase 4 columns to pre-existing SQLite syllabus_topics tables."""
-    existing_cols = {
-        row[1]
-        for row in conn.exec_driver_sql("PRAGMA table_info(syllabus_topics);").fetchall()
-    }
-    if not existing_cols:
-        return
+    """Apply additive columns to pre-existing SQLite tables safely."""
+    for table_name, columns in _SQLITE_ADDITIVE_MIGRATIONS.items():
+        existing_cols = {
+            row[1]
+            for row in conn.exec_driver_sql(
+                f"PRAGMA table_info({table_name});"
+            ).fetchall()
+        }
+        if not existing_cols:
+            continue
 
-    for column_name, column_def in _SYLLABUS_TOPIC_MIGRATION_COLUMNS:
-        if column_name not in existing_cols:
-            conn.exec_driver_sql(
-                f"ALTER TABLE syllabus_topics ADD COLUMN {column_name} {column_def};"
-            )
+        for column_name, column_def in columns:
+            if column_name not in existing_cols:
+                conn.exec_driver_sql(
+                    f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_def};"
+                )
 
 
 def init_db(target_engine=engine) -> None:

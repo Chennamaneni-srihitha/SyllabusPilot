@@ -34,7 +34,7 @@ export function clearStoredToken() {
   localStorage.removeItem(TOKEN_STORAGE_KEY);
 }
 
-function parseApiError(data, fallbackMessage) {
+export function parseApiError(data, fallbackMessage) {
   if (!data) {
     return { message: fallbackMessage, code: null, detail: null };
   }
@@ -61,7 +61,65 @@ function parseApiError(data, fallbackMessage) {
   return { message: fallbackMessage, code: null, detail: data.detail ?? null };
 }
 
-export async function apiRequest(path, options = {}) {
+function sanitizeDownloadFilename(rawName, fallbackFilename = "download") {
+  if (typeof rawName !== "string") return fallbackFilename;
+  const withoutControls = rawName.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  const baseName = withoutControls.split(/[\\/]/).pop()?.trim() || "";
+  if (!baseName || baseName === "." || baseName === "..") {
+    return fallbackFilename;
+  }
+  return baseName;
+}
+
+export function extractFilenameFromContentDisposition(
+  headerValue,
+  fallbackFilename = "download"
+) {
+  if (!headerValue || typeof headerValue !== "string") {
+    return fallbackFilename;
+  }
+
+  // Prefer RFC 5987 filename* when present, then fall back to quoted or unquoted filename=.
+  const extendedMatch = headerValue.match(/filename\*\s*=\s*([^;]+)/i);
+  if (extendedMatch) {
+    let rawExt = extendedMatch[1].trim();
+    const charsetSplit = rawExt.match(/^[^']*''(.+)$/);
+    if (charsetSplit) {
+      rawExt = charsetSplit[1];
+    }
+    rawExt = rawExt.replace(/^["']|["']$/g, "");
+    try {
+      rawExt = decodeURIComponent(rawExt);
+    } catch {
+      // Keep raw value if percent-decoding fails cleanly.
+    }
+    return sanitizeDownloadFilename(rawExt, fallbackFilename);
+  }
+
+  const basicMatch = headerValue.match(
+    /filename\s*=\s*(?:"([^"]*)"|'([^']*)'|([^;\s]+))/i
+  );
+  if (basicMatch) {
+    const rawBasic = basicMatch[1] ?? basicMatch[2] ?? basicMatch[3] ?? "";
+    return sanitizeDownloadFilename(rawBasic, fallbackFilename);
+  }
+
+  return fallbackFilename;
+}
+
+async function readJsonSafely(response) {
+  const contentType = response.headers?.get?.("content-type") || "";
+  if (!contentType.includes("application/json")) {
+    return null;
+  }
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+async function performAuthenticatedFetch(path, options = {}) {
   const {
     method = "GET",
     body = undefined,
@@ -89,23 +147,14 @@ export async function apiRequest(path, options = {}) {
     signal,
   });
 
-  const contentType = response.headers.get("content-type") || "";
-  let data = null;
-  if (contentType.includes("application/json")) {
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
-    }
-  }
-
   if (response.status === 401 && !skipUnauthorizedHandler && unauthorizedHandler) {
     unauthorizedHandler();
   }
 
   if (!response.ok) {
+    const errorData = await readJsonSafely(response);
     const parsed = parseApiError(
-      data,
+      errorData,
       `Request failed with status ${response.status}`
     );
     throw new ApiError(parsed.message, {
@@ -115,5 +164,27 @@ export async function apiRequest(path, options = {}) {
     });
   }
 
-  return data;
+  return response;
+}
+
+export async function apiRequest(path, options = {}) {
+  const response = await performAuthenticatedFetch(path, options);
+  return readJsonSafely(response);
+}
+
+export async function apiDownloadBlob(path, options = {}) {
+  const { fallbackFilename = "download", ...fetchOptions } = options;
+  const response = await performAuthenticatedFetch(path, {
+    ...fetchOptions,
+    method: fetchOptions.method || "GET",
+  });
+
+  const blob = await response.blob();
+  const contentDisposition = response.headers?.get?.("content-disposition") || "";
+  const filename = extractFilenameFromContentDisposition(
+    contentDisposition,
+    fallbackFilename
+  );
+
+  return { blob, filename };
 }

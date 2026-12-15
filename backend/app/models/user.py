@@ -22,6 +22,10 @@ class User(Base):
     weekday_max_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=180)
     weekend_max_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=240)
     default_session_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=50)
+    weekday_start_hour: Mapped[int] = mapped_column(Integer, nullable=False, default=18)
+    weekend_start_hour: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    default_break_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    default_horizon_days: Mapped[int] = mapped_column(Integer, nullable=False, default=21)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

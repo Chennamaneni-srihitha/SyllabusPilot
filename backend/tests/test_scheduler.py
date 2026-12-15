@@ -834,3 +834,97 @@ def test_api_regeneration_preserves_past_today_planned_and_replaces_only_future_
         assert comp_id in {s.id for s in all_after_second}
         assert missed_id in {s.id for s in all_after_second}
         assert past_planned_id in {s.id for s in all_after_second}
+
+
+def test_api_generate_uses_saved_user_defaults_and_allows_explicit_overrides(
+    schedule_client, monkeypatch
+):
+    import app.routers.schedule as schedule_router_module
+
+    client, _ = schedule_client
+    _, headers, _, task = _setup_student_with_task(
+        client, "saved_defaults@college.edu"
+    )
+    due_dt = datetime(2026, 10, 20, 23, 0, tzinfo=timezone.utc)
+    assert (
+        client.patch(
+            f"/api/tasks/{task['id']}",
+            headers=headers,
+            json={"due_date": due_dt.isoformat()},
+        ).status_code
+        == 200
+    )
+
+    # Save custom scheduling defaults on the student's profile.
+    pref_resp = client.patch(
+        "/api/users/me/preferences",
+        headers=headers,
+        json={
+            "weekday_start_hour": 9,
+            "weekend_start_hour": 11,
+            "default_break_minutes": 15,
+            "default_horizon_days": 5,
+        },
+    )
+    assert pref_resp.status_code == 200
+
+    # 2026-10-12 is a Monday at 07:00 UTC (before 09:00 saved weekday_start_hour).
+    fixed_now = datetime(2026, 10, 12, 7, 0, tzinfo=timezone.utc)
+
+    class _FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            if tz is None:
+                return fixed_now.replace(tzinfo=None)
+            return fixed_now.astimezone(tz)
+
+    monkeypatch.setattr(schedule_router_module, "datetime", _FixedDateTime)
+
+    # Omitting parameters (empty JSON body) falls back to saved user defaults.
+    default_gen = client.post("/api/schedule/generate", headers=headers, json={})
+    assert default_gen.status_code == 200
+    body = default_gen.json()
+    assert body["summary"]["horizon_start_date"] == "2026-10-12"
+    assert body["summary"]["horizon_end_date"] == "2026-10-16"  # 5-day horizon
+    sessions = body["sessions"]
+    assert len(sessions) == 3  # 150m / 50m
+    assert sessions[0]["scheduled_start"] == "2026-10-12T09:00:00Z"
+    # Second session starts after 50m session + 15m saved default break = 10:05Z.
+    assert sessions[1]["scheduled_start"] == "2026-10-12T10:05:00Z"
+
+    # Explicit one-time overrides take precedence without mutating saved user prefs.
+    override_gen = client.post(
+        "/api/schedule/generate",
+        headers=headers,
+        json={
+            "weekday_start_hour": 14,
+            "break_minutes": 5,
+            "horizon_days": 10,
+        },
+    )
+    assert override_gen.status_code == 200
+    override_body = override_gen.json()
+    assert override_body["summary"]["horizon_end_date"] == "2026-10-21"  # 10-day horizon
+    assert override_body["sessions"][0]["scheduled_start"] == "2026-10-12T14:00:00Z"
+    assert override_body["sessions"][1]["scheduled_start"] == "2026-10-12T14:55:00Z"
+
+    # Saved preferences remain untouched after one-time override.
+    me_resp = client.get("/api/auth/me", headers=headers)
+    assert me_resp.status_code == 200
+    assert me_resp.json()["weekday_start_hour"] == 9
+    assert me_resp.json()["default_break_minutes"] == 15
+    assert me_resp.json()["default_horizon_days"] == 5
+
+    # Explicit null scheduling parameters are rejected with 422.
+    for null_field in (
+        "horizon_days",
+        "break_minutes",
+        "weekday_start_hour",
+        "weekend_start_hour",
+    ):
+        null_resp = client.post(
+            "/api/schedule/generate",
+            headers=headers,
+            json={null_field: None},
+        )
+        assert null_resp.status_code == 422

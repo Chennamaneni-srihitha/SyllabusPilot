@@ -69,6 +69,10 @@ class UserOut(BaseModel):
     weekday_max_minutes: int
     weekend_max_minutes: int
     default_session_minutes: int
+    weekday_start_hour: int
+    weekend_start_hour: int
+    default_break_minutes: int
+    default_horizon_days: int
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -95,6 +99,10 @@ class PreferencesUpdate(BaseModel):
     weekday_max_minutes: int | None = Field(default=None, ge=30, le=720)
     weekend_max_minutes: int | None = Field(default=None, ge=30, le=720)
     default_session_minutes: int | None = Field(default=None, ge=15, le=180)
+    weekday_start_hour: int | None = Field(default=None, ge=0, le=23)
+    weekend_start_hour: int | None = Field(default=None, ge=0, le=23)
+    default_break_minutes: int | None = Field(default=None, ge=0, le=30)
+    default_horizon_days: int | None = Field(default=None, ge=1, le=60)
 
     @field_validator("name")
     @classmethod
@@ -130,6 +138,10 @@ class PreferencesUpdate(BaseModel):
             "weekday_max_minutes",
             "weekend_max_minutes",
             "default_session_minutes",
+            "weekday_start_hour",
+            "weekend_start_hour",
+            "default_break_minutes",
+            "default_horizon_days",
         ):
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
                 raise ValueError(f"{field_name} cannot be null.")

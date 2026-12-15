@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiRequest } from "../api/client.js";
+import {
+  downloadScheduleIcs,
+  resolveScheduleDefaults,
+  triggerBlobDownload,
+} from "../api/schedule.js";
 import Navbar from "../components/Navbar.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import {
@@ -11,9 +16,17 @@ import {
   resolveValidTimeZone,
 } from "../utils/datetime.js";
 
+const GENERATOR_VALIDATION_RULES = [
+  { key: "horizonDays", label: "Planning Horizon (days)", min: 1, max: 60 },
+  { key: "weekdayStartHour", label: "Weekday Start Hour", min: 0, max: 23 },
+  { key: "weekendStartHour", label: "Weekend Start Hour", min: 0, max: 23 },
+  { key: "breakMinutes", label: "Break Between Blocks (min)", min: 0, max: 30 },
+];
+
 export default function SchedulePage() {
   const { user } = useAuth();
   const activeTimeZone = resolveValidTimeZone(user?.timezone);
+  const savedDefaults = useMemo(() => resolveScheduleDefaults(user), [user]);
 
   const todayKey = useMemo(
     () => getLocalDateKey(new Date(), activeTimeZone),
@@ -26,10 +39,25 @@ export default function SchedulePage() {
   const [warnings, setWarnings] = useState([]);
   const [summaryInfo, setSummaryInfo] = useState(null);
 
-  const [horizonDays, setHorizonDays] = useState(21);
-  const [weekdayStartHour, setWeekdayStartHour] = useState(18);
-  const [weekendStartHour, setWeekendStartHour] = useState(10);
-  const [breakMinutes, setBreakMinutes] = useState(10);
+  const [horizonDays, setHorizonDays] = useState(savedDefaults.horizonDays);
+  const [weekdayStartHour, setWeekdayStartHour] = useState(
+    savedDefaults.weekdayStartHour
+  );
+  const [weekendStartHour, setWeekendStartHour] = useState(
+    savedDefaults.weekendStartHour
+  );
+  const [breakMinutes, setBreakMinutes] = useState(savedDefaults.breakMinutes);
+  const [hasGeneratorOverrides, setHasGeneratorOverrides] = useState(false);
+
+  const [includePlanned, setIncludePlanned] = useState(true);
+  const [includeCompleted, setIncludeCompleted] = useState(false);
+  const [includeTasks, setIncludeTasks] = useState(false);
+  const [exportStartDate, setExportStartDate] = useState("");
+  const [exportEndDate, setExportEndDate] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const [exportSuccess, setExportSuccess] = useState("");
+  const exportInFlightRef = useRef(false);
 
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -40,6 +68,15 @@ export default function SchedulePage() {
   useEffect(() => {
     setWeekStartKey(todayKey);
   }, [todayKey]);
+
+  useEffect(() => {
+    if (!hasGeneratorOverrides) {
+      setHorizonDays(savedDefaults.horizonDays);
+      setWeekdayStartHour(savedDefaults.weekdayStartHour);
+      setWeekendStartHour(savedDefaults.weekendStartHour);
+      setBreakMinutes(savedDefaults.breakMinutes);
+    }
+  }, [savedDefaults, hasGeneratorOverrides]);
 
   const weekDateKeys = useMemo(
     () => Array.from({ length: 7 }, (_, idx) => addDaysToDateKey(weekStartKey, idx)),
@@ -71,20 +108,69 @@ export default function SchedulePage() {
     loadSchedule();
   }, [loadSchedule]);
 
+  function handleOverrideChange(setter) {
+    return (event) => {
+      setHasGeneratorOverrides(true);
+      setter(event.target.value);
+    };
+  }
+
+  function handleResetDefaults() {
+    setHorizonDays(savedDefaults.horizonDays);
+    setWeekdayStartHour(savedDefaults.weekdayStartHour);
+    setWeekendStartHour(savedDefaults.weekendStartHour);
+    setBreakMinutes(savedDefaults.breakMinutes);
+    setHasGeneratorOverrides(false);
+    setError("");
+  }
+
+  const isUsingCustomOverrides =
+    Number(horizonDays) !== savedDefaults.horizonDays ||
+    Number(weekdayStartHour) !== savedDefaults.weekdayStartHour ||
+    Number(weekendStartHour) !== savedDefaults.weekendStartHour ||
+    Number(breakMinutes) !== savedDefaults.breakMinutes;
+
   async function handleGenerate(event) {
     if (event) event.preventDefault();
     setError("");
     setNotice("");
+
+    const rawValues = {
+      horizonDays,
+      weekdayStartHour,
+      weekendStartHour,
+      breakMinutes,
+    };
+    const parsedValues = {};
+    for (const rule of GENERATOR_VALIDATION_RULES) {
+      const rawVal = rawValues[rule.key];
+      const num = Number(rawVal);
+      if (
+        rawVal === "" ||
+        rawVal === null ||
+        rawVal === undefined ||
+        !Number.isInteger(num) ||
+        num < rule.min ||
+        num > rule.max
+      ) {
+        setError(
+          `${rule.label} must be a whole number between ${rule.min} and ${rule.max}.`
+        );
+        return;
+      }
+      parsedValues[rule.key] = num;
+    }
+
     setGenerating(true);
 
     try {
       const data = await apiRequest("/api/schedule/generate", {
         method: "POST",
         body: {
-          horizon_days: Number(horizonDays),
-          weekday_start_hour: Number(weekdayStartHour),
-          weekend_start_hour: Number(weekendStartHour),
-          break_minutes: Number(breakMinutes),
+          horizon_days: parsedValues.horizonDays,
+          weekday_start_hour: parsedValues.weekdayStartHour,
+          weekend_start_hour: parsedValues.weekendStartHour,
+          break_minutes: parsedValues.breakMinutes,
         },
       });
       setWarnings(data.warnings || []);
@@ -98,6 +184,48 @@ export default function SchedulePage() {
       setError(err.message || "Could not generate study schedule.");
     } finally {
       setGenerating(false);
+    }
+  }
+
+  async function handleExportCalendar(event) {
+    event.preventDefault();
+    if (exportInFlightRef.current) return;
+
+    setExportError("");
+    setExportSuccess("");
+
+    if (!includePlanned && !includeCompleted && !includeTasks) {
+      setExportError(
+        "Select at least one item type (planned sessions, completed sessions, or task deadlines) before exporting."
+      );
+      return;
+    }
+
+    if (exportStartDate && exportEndDate && exportEndDate < exportStartDate) {
+      setExportError("Export end date must be on or after the start date.");
+      return;
+    }
+
+    exportInFlightRef.current = true;
+    setExporting(true);
+
+    try {
+      const { blob, filename } = await downloadScheduleIcs({
+        includePlanned,
+        includeCompleted,
+        includeTasks,
+        startDate: exportStartDate,
+        endDate: exportEndDate,
+      });
+      triggerBlobDownload(blob, filename);
+      setExportSuccess(
+        `Exported ${filename}. Import it into Google Calendar, Apple Calendar, or Outlook.`
+      );
+    } catch (err) {
+      setExportError(err.message || "Could not export calendar (.ics) file.");
+    } finally {
+      exportInFlightRef.current = false;
+      setExporting(false);
     }
   }
 
@@ -194,21 +322,42 @@ export default function SchedulePage() {
 
         {/* Controls Card */}
         <section className="card section-spacer">
-          <h2 className="card-heading">Schedule Generator Controls</h2>
+          <div className="toolbar-row section-spacer">
+            <div>
+              <h2 className="card-heading">Schedule Generator Controls</h2>
+              <p className="field-hint">
+                Pre-filled from your{" "}
+                <Link to="/settings" className="text-link">
+                  saved preferences
+                </Link>
+                . Editing here applies to this generation run only.
+              </p>
+            </div>
+            {isUsingCustomOverrides && (
+              <button
+                type="button"
+                className="secondary-button small-btn"
+                onClick={handleResetDefaults}
+                disabled={generating}
+              >
+                Reset to Saved Defaults
+              </button>
+            )}
+          </div>
           <form className="stack-form" onSubmit={handleGenerate}>
             <div className="form-row">
               <div className="form-field">
                 <label htmlFor="sched-horizon">Planning Horizon (days)</label>
-                <select
+                <input
                   id="sched-horizon"
+                  type="number"
+                  min={1}
+                  max={60}
+                  step={1}
+                  required
                   value={horizonDays}
-                  onChange={(e) => setHorizonDays(e.target.value)}
-                >
-                  <option value={7}>7 days</option>
-                  <option value={14}>14 days</option>
-                  <option value={21}>21 days (Recommended)</option>
-                  <option value={30}>30 days</option>
-                </select>
+                  onChange={handleOverrideChange(setHorizonDays)}
+                />
               </div>
 
               <div className="form-field">
@@ -220,8 +369,10 @@ export default function SchedulePage() {
                   type="number"
                   min={0}
                   max={23}
+                  step={1}
+                  required
                   value={weekdayStartHour}
-                  onChange={(e) => setWeekdayStartHour(e.target.value)}
+                  onChange={handleOverrideChange(setWeekdayStartHour)}
                 />
               </div>
 
@@ -234,8 +385,10 @@ export default function SchedulePage() {
                   type="number"
                   min={0}
                   max={23}
+                  step={1}
+                  required
                   value={weekendStartHour}
-                  onChange={(e) => setWeekendStartHour(e.target.value)}
+                  onChange={handleOverrideChange(setWeekendStartHour)}
                 />
               </div>
 
@@ -246,8 +399,10 @@ export default function SchedulePage() {
                   type="number"
                   min={0}
                   max={30}
+                  step={1}
+                  required
                   value={breakMinutes}
-                  onChange={(e) => setBreakMinutes(e.target.value)}
+                  onChange={handleOverrideChange(setBreakMinutes)}
                 />
               </div>
             </div>
@@ -275,6 +430,113 @@ export default function SchedulePage() {
               No incomplete tasks in your active semester needed scheduling.
             </p>
           )}
+        </section>
+
+        {/* Calendar Export Card */}
+        <section className="card section-spacer">
+          <h2 className="card-heading">Export Calendar (.ics)</h2>
+          <p className="subtitle">
+            Download an RFC 5545 iCalendar file for Google Calendar, Apple
+            Calendar, or Outlook.
+          </p>
+
+          {exportError && (
+            <div className="status-banner error">{exportError}</div>
+          )}
+          {exportSuccess && (
+            <div className="status-banner success">{exportSuccess}</div>
+          )}
+
+          <form className="stack-form" onSubmit={handleExportCalendar}>
+            <div className="export-options-grid">
+              <label className="checkbox-row export-option-item">
+                <input
+                  id="export-include-planned"
+                  type="checkbox"
+                  checked={includePlanned}
+                  onChange={(e) => {
+                    setIncludePlanned(e.target.checked);
+                    setExportError("");
+                  }}
+                />
+                <span>Planned study sessions</span>
+              </label>
+
+              <label className="checkbox-row export-option-item">
+                <input
+                  id="export-include-completed"
+                  type="checkbox"
+                  checked={includeCompleted}
+                  onChange={(e) => {
+                    setIncludeCompleted(e.target.checked);
+                    setExportError("");
+                  }}
+                />
+                <span>Completed study sessions</span>
+              </label>
+
+              <label className="checkbox-row export-option-item">
+                <input
+                  id="export-include-tasks"
+                  type="checkbox"
+                  checked={includeTasks}
+                  onChange={(e) => {
+                    setIncludeTasks(e.target.checked);
+                    setExportError("");
+                  }}
+                />
+                <span>Incomplete assignment &amp; exam deadlines</span>
+              </label>
+            </div>
+
+            <div className="form-row">
+              <div className="form-field">
+                <label htmlFor="export-start-date">
+                  From Date (optional, {activeTimeZone})
+                </label>
+                <input
+                  id="export-start-date"
+                  type="date"
+                  value={exportStartDate}
+                  onChange={(e) => setExportStartDate(e.target.value)}
+                />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="export-end-date">
+                  To Date (optional, {activeTimeZone})
+                </label>
+                <input
+                  id="export-end-date"
+                  type="date"
+                  value={exportEndDate}
+                  onChange={(e) => setExportEndDate(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {!includePlanned && !includeCompleted && !includeTasks && (
+              <p className="field-hint field-hint-warning">
+                Select at least one item type above to enable calendar export.
+              </p>
+            )}
+
+            <div className="toolbar-actions">
+              <button
+                type="submit"
+                className="secondary-button"
+                disabled={
+                  exporting ||
+                  (!includePlanned && !includeCompleted && !includeTasks)
+                }
+              >
+                {exporting ? "Exporting .ics..." : "Download .ics Calendar"}
+              </button>
+              <span className="muted-meta">
+                Default export includes upcoming &amp; in-progress planned blocks.
+              </span>
+            </div>
+          </form>
         </section>
 
         {/* Warnings & Overload Alerts */}

@@ -9,6 +9,9 @@ class Settings(BaseSettings):
     """Application settings loaded from backend/.env with safe local defaults."""
 
     app_name: str = "SyllabusPilot API"
+    # Local development default only; independent/production deployments must set
+    # a unique, stable APP_INSTANCE_ID env var to avoid cross-instance UID collisions.
+    app_instance_id: str = "syllabuspilot-local-default"
     database_url: str = "sqlite:///./syllabus_pilot.db"
     frontend_url: str = "http://localhost:5173"
     jwt_secret_key: str = "dev-only-syllabuspilot-secret-key-change-in-prod-9f3a7c2e"

@@ -2,8 +2,10 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload
 
+from app.config import settings
 from app.database import get_db, immediate_transaction
 from app.models.academic_task import AcademicTask
 from app.models.course import Course
@@ -21,6 +23,11 @@ from app.schemas.schedule import (
     StudySessionOut,
     TodayScheduleResponse,
     UnscheduledTaskOut,
+)
+from app.services.ics_exporter import (
+    IcsSessionInput,
+    IcsTaskInput,
+    build_calendar_ics,
 )
 from app.services.scheduler import (
     PreservedSessionInput,
@@ -118,6 +125,26 @@ def generate_study_schedule(
     weekday_max = current_user.weekday_max_minutes
     weekend_max = current_user.weekend_max_minutes
     default_session_min = current_user.default_session_minutes
+    horizon_days = (
+        req.horizon_days
+        if req.horizon_days is not None
+        else current_user.default_horizon_days
+    )
+    break_minutes = (
+        req.break_minutes
+        if req.break_minutes is not None
+        else current_user.default_break_minutes
+    )
+    weekday_start_hour = (
+        req.weekday_start_hour
+        if req.weekday_start_hour is not None
+        else current_user.weekday_start_hour
+    )
+    weekend_start_hour = (
+        req.weekend_start_hour
+        if req.weekend_start_hour is not None
+        else current_user.weekend_start_hour
+    )
     canonical_tz, user_tz = resolve_user_timezone(current_user.timezone)
 
     reference_now_utc = datetime.now(timezone.utc)
@@ -213,10 +240,10 @@ def generate_study_schedule(
             default_session_minutes=default_session_min,
             tasks=scheduler_tasks,
             preserved_sessions=preserved_inputs,
-            horizon_days=req.horizon_days,
-            break_minutes=req.break_minutes,
-            weekday_start_hour=req.weekday_start_hour,
-            weekend_start_hour=req.weekend_start_hour,
+            horizon_days=horizon_days,
+            break_minutes=break_minutes,
+            weekday_start_hour=weekday_start_hour,
+            weekend_start_hour=weekend_start_hour,
         )
 
         created_rows: list[StudySession] = []
@@ -281,6 +308,173 @@ def generate_study_schedule(
             horizon_end_date=result.horizon_end_date,
             timezone=result.timezone_name,
         ),
+    )
+
+
+@router.get("/api/schedule/export.ics")
+def export_schedule_ics(
+    include_planned: bool = Query(default=True),
+    include_completed: bool = Query(default=False),
+    include_tasks: bool = Query(default=False),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    course_id: int | None = Query(default=None, gt=0),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Export owned study sessions and optional task deadlines as RFC 5545 .ics."""
+    if not (include_planned or include_completed or include_tasks):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Select at least one item type to export "
+                "(include_planned, include_completed, or include_tasks)."
+            ),
+        )
+
+    if start_date is not None and end_date is not None and end_date < start_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="end_date must be on or after start_date.",
+        )
+
+    if course_id is not None:
+        owned_course = (
+            db.query(Course)
+            .filter(Course.id == course_id, Course.user_id == current_user.id)
+            .first()
+        )
+        if owned_course is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Course not found.",
+            )
+
+    canonical_tz, user_tz = resolve_user_timezone(current_user.timezone)
+    now_utc = datetime.now(timezone.utc)
+    has_explicit_date_range = (start_date is not None) or (end_date is not None)
+
+    range_start_utc = (
+        local_to_utc_safe(start_date, time(0, 0), user_tz)
+        if start_date is not None
+        else None
+    )
+    range_end_utc = (
+        local_to_utc_safe(end_date + timedelta(days=1), time(0, 0), user_tz)
+        if end_date is not None
+        else None
+    )
+
+    session_inputs: list[IcsSessionInput] = []
+    if include_planned or include_completed:
+        session_query = (
+            db.query(StudySession)
+            .options(joinedload(StudySession.course), joinedload(StudySession.task))
+            .filter(StudySession.user_id == current_user.id)
+        )
+        if course_id is not None:
+            session_query = session_query.filter(StudySession.course_id == course_id)
+
+        status_clauses = []
+        if include_planned:
+            if has_explicit_date_range:
+                status_clauses.append(StudySession.status == "PLANNED")
+            else:
+                status_clauses.append(
+                    and_(
+                        StudySession.status == "PLANNED",
+                        StudySession.scheduled_end > now_utc,
+                    )
+                )
+        if include_completed:
+            status_clauses.append(StudySession.status == "COMPLETED")
+
+        session_query = session_query.filter(or_(*status_clauses))
+
+        if range_start_utc is not None:
+            session_query = session_query.filter(
+                StudySession.scheduled_end > range_start_utc
+            )
+        if range_end_utc is not None:
+            session_query = session_query.filter(
+                StudySession.scheduled_start < range_end_utc
+            )
+
+        session_rows = (
+            session_query.order_by(
+                StudySession.scheduled_start.asc(), StudySession.id.asc()
+            ).all()
+        )
+        session_inputs = [
+            IcsSessionInput(
+                session_id=s.id,
+                user_id=s.user_id,
+                course_code=s.course.code if s.course else "",
+                course_title=s.course.title if s.course else "",
+                title=s.title,
+                status=s.status,
+                scheduled_start=s.scheduled_start,
+                scheduled_end=s.scheduled_end,
+                duration_minutes=s.duration_minutes,
+                task_title=s.task.title if s.task else None,
+                notes=s.notes,
+                created_at=s.created_at,
+            )
+            for s in session_rows
+        ]
+
+    task_inputs: list[IcsTaskInput] = []
+    if include_tasks:
+        task_query = (
+            db.query(AcademicTask)
+            .options(joinedload(AcademicTask.course))
+            .filter(
+                AcademicTask.user_id == current_user.id,
+                AcademicTask.status != "COMPLETED",
+            )
+        )
+        if course_id is not None:
+            task_query = task_query.filter(AcademicTask.course_id == course_id)
+        if range_start_utc is not None:
+            task_query = task_query.filter(AcademicTask.due_date >= range_start_utc)
+        if range_end_utc is not None:
+            task_query = task_query.filter(AcademicTask.due_date < range_end_utc)
+
+        task_rows = (
+            task_query.order_by(AcademicTask.due_date.asc(), AcademicTask.id.asc()).all()
+        )
+        task_inputs = [
+            IcsTaskInput(
+                task_id=t.id,
+                user_id=t.user_id,
+                course_code=t.course.code if t.course else "",
+                course_title=t.course.title if t.course else "",
+                title=t.title,
+                task_type=t.task_type,
+                status=t.status,
+                due_date=t.due_date,
+                estimated_minutes=t.estimated_minutes,
+                weight_percent=t.weight_percent,
+                created_at=t.created_at,
+            )
+            for t in task_rows
+        ]
+
+    ics_text = build_calendar_ics(
+        sessions=session_inputs,
+        tasks=task_inputs,
+        timezone_name=canonical_tz,
+        app_instance_id=settings.app_instance_id,
+        generated_at_utc=now_utc,
+    )
+
+    return Response(
+        content=ics_text.encode("utf-8"),
+        media_type="text/calendar; charset=utf-8",
+        headers={
+            "Content-Disposition": 'attachment; filename="syllabuspilot-schedule.ics"',
+            "Cache-Control": "no-store",
+        },
     )
 
 
