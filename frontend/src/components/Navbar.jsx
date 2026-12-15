@@ -21,6 +21,14 @@ export default function Navbar() {
             Dashboard
           </NavLink>
           <NavLink
+            to="/schedule"
+            className={({ isActive }) =>
+              isActive ? "nav-link active" : "nav-link"
+            }
+          >
+            Study Plan
+          </NavLink>
+          <NavLink
             to="/courses"
             className={({ isActive }) =>
               isActive ? "nav-link active" : "nav-link"

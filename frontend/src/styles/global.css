@@ -658,3 +658,144 @@ body {
 .timezone-search-row input {
   flex: 1;
 }
+
+.status-banner.warning {
+  background-color: #fffaeb;
+  color: #b54708;
+  border-color: #fedf89;
+}
+
+.warning-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: #fffaeb;
+  color: #b54708;
+  border: 1px solid #fedf89;
+  margin-right: 6px;
+}
+
+.warning-overload .warning-badge {
+  background-color: var(--error-bg);
+  color: var(--error-text);
+  border-color: var(--error-border);
+}
+
+.warning-overdue .warning-badge {
+  background-color: #fef3f2;
+  color: #b42318;
+  border-color: #fecdca;
+}
+
+.session-status-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: #eff4ff;
+  color: var(--accent);
+}
+
+.session-status-pill.status-completed {
+  background-color: var(--success-bg);
+  color: var(--success-text);
+}
+
+.session-status-pill.status-missed {
+  background-color: var(--error-bg);
+  color: var(--error-text);
+}
+
+.session-status-pill.status-skipped {
+  background-color: var(--pending-bg);
+  color: var(--pending-text);
+}
+
+.weekly-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(135px, 1fr));
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+@media (max-width: 960px) {
+  .weekly-grid {
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  }
+}
+
+.week-day-col {
+  background-color: #f8fafc;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 10px;
+  min-height: 150px;
+}
+
+.week-day-col.today-col {
+  border-color: var(--accent);
+  background-color: #f5f8ff;
+}
+
+.week-day-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 0.85rem;
+}
+
+.empty-day-note {
+  padding-top: 12px;
+  text-align: center;
+}
+
+.week-blocks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.week-session-card {
+  background-color: #ffffff;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 0.8rem;
+}
+
+.week-session-card.status-completed {
+  opacity: 0.85;
+  background-color: #f6fef9;
+}
+
+.week-session-card.status-missed,
+.week-session-card.status-skipped {
+  opacity: 0.65;
+}
+
+.week-block-time {
+  font-weight: 700;
+  color: var(--text-main);
+  margin-bottom: 2px;
+}
+
+.week-block-title {
+  color: var(--text-main);
+  margin-bottom: 4px;
+  word-break: break-word;
+}
+
+.week-block-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}

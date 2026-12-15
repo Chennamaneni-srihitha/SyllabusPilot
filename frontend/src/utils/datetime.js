@@ -328,3 +328,57 @@ export function filterTimeZoneOptions(options, searchQuery) {
   if (!query) return options;
   return options.filter((opt) => opt.searchText.includes(query));
 }
+
+export function getLocalDateKey(dateObj, timeZone) {
+  const parts = getZonedParts(dateObj, timeZone);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${parts.year}-${pad(parts.month)}-${pad(parts.day)}`;
+}
+
+export function addDaysToDateKey(dateKey, deltaDays) {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const shifted = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(
+    shifted.getUTCDate()
+  )}`;
+}
+
+export function formatDateKeyHeader(dateKey) {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const utcMidday = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  }).format(utcMidday);
+}
+
+/**
+ * Group backend StudySession objects into per-day buckets using `day_segments`,
+ * so cross-midnight sessions render continuously across both calendar days
+ * without duplicating the underlying database session.
+ */
+export function groupSessionsByDaySegments(sessions, dateKeys) {
+  const grouped = Object.fromEntries(dateKeys.map((key) => [key, []]));
+
+  for (const session of sessions) {
+    const segments = Array.isArray(session.day_segments)
+      ? session.day_segments
+      : [];
+    for (const segment of segments) {
+      if (grouped[segment.local_date]) {
+        grouped[segment.local_date].push({ session, segment });
+      }
+    }
+  }
+
+  for (const key of dateKeys) {
+    grouped[key].sort((a, b) =>
+      a.segment.segment_start_utc.localeCompare(b.segment.segment_start_utc)
+    );
+  }
+
+  return grouped;
+}

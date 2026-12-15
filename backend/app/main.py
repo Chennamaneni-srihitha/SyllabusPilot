@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db, init_db
-from app.routers import auth, courses, semesters, tasks, topics, users
+from app.routers import auth, courses, schedule, semesters, tasks, topics, users
 
 
 @asynccontextmanager
@@ -19,7 +19,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.3.0",
+    version="0.4.0",
     lifespan=lifespan,
 )
 
@@ -38,6 +38,7 @@ app.include_router(semesters.router)
 app.include_router(courses.router)
 app.include_router(topics.router)
 app.include_router(tasks.router)
+app.include_router(schedule.router)
 
 
 @app.get("/api/health")

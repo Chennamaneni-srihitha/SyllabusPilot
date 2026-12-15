@@ -3,11 +3,14 @@ import test from "node:test";
 import {
   COMMON_TIMEZONES,
   TIMEZONE_GROUPS,
+  addDaysToDateKey,
   buildTimeZoneOptions,
   filterTimeZoneOptions,
   formatUtcInTimeZone,
+  getLocalDateKey,
   getSupportedTimeZones,
   getTimeZoneGroup,
+  groupSessionsByDaySegments,
   localInputToUtcIso,
   resolveValidTimeZone,
   utcIsoToLocalInput,
@@ -152,4 +155,52 @@ test("prefers Asia/Kolkata, excludes separate Asia/Calcutta, and resolves both i
     localInputToUtcIso("2026-10-15T23:59", "Asia/Calcutta"),
     localInputToUtcIso("2026-10-15T23:59", "Asia/Kolkata")
   );
+});
+
+test("groups cross-midnight day_segments onto both calendar days without duplicating sessions", () => {
+  const dateKeys = ["2026-07-15", "2026-07-16"];
+  assert.equal(addDaysToDateKey("2026-07-15", 1), "2026-07-16");
+  assert.equal(
+    getLocalDateKey(new Date("2026-07-15T18:45:00.000Z"), "Asia/Kolkata"),
+    "2026-07-16"
+  );
+
+  const sessions = [
+    {
+      id: 42,
+      title: "CS 301: Late Review",
+      status: "COMPLETED",
+      duration_minutes: 60,
+      day_segments: [
+        {
+          local_date: "2026-07-15",
+          segment_start_utc: "2026-07-15T18:00:00+00:00",
+          segment_end_utc: "2026-07-15T18:30:00+00:00",
+          start_label: "23:30",
+          end_label: "24:00",
+          duration_minutes: 30,
+          is_continuation: false,
+          continues_next_day: true,
+        },
+        {
+          local_date: "2026-07-16",
+          segment_start_utc: "2026-07-15T18:30:00+00:00",
+          segment_end_utc: "2026-07-15T19:00:00+00:00",
+          start_label: "00:00",
+          end_label: "00:30",
+          duration_minutes: 30,
+          is_continuation: true,
+          continues_next_day: false,
+        },
+      ],
+    },
+  ];
+
+  const grouped = groupSessionsByDaySegments(sessions, dateKeys);
+  assert.equal(grouped["2026-07-15"].length, 1);
+  assert.equal(grouped["2026-07-16"].length, 1);
+  assert.equal(grouped["2026-07-15"][0].session.id, 42);
+  assert.equal(grouped["2026-07-16"][0].session.id, 42);
+  assert.equal(grouped["2026-07-15"][0].segment.end_label, "24:00");
+  assert.equal(grouped["2026-07-16"][0].segment.is_continuation, true);
 });

@@ -62,3 +62,11 @@ class Course(Base):
         passive_deletes=True,
         order_by="AcademicTask.due_date",
     )
+    study_sessions = relationship(
+        "StudySession",
+        back_populates="course",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="StudySession.scheduled_start",
+        overlaps="study_sessions,user",
+    )

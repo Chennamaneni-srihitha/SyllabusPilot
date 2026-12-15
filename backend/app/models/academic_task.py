@@ -47,3 +47,8 @@ class AcademicTask(Base):
 
     course = relationship("Course", back_populates="tasks")
     topic = relationship("SyllabusTopic", back_populates="tasks")
+    study_sessions = relationship(
+        "StudySession",
+        back_populates="task",
+        passive_deletes=True,
+    )

@@ -12,6 +12,7 @@ export default function DashboardPage() {
   const [activeSemester, setActiveSemester] = useState(null);
   const [courses, setCourses] = useState([]);
   const [upcomingTasks, setUpcomingTasks] = useState([]);
+  const [todayPlan, setTodayPlan] = useState(null);
   const [loadingData, setLoadingData] = useState(true);
 
   useEffect(() => {
@@ -20,13 +21,15 @@ export default function DashboardPage() {
     async function loadDashboard() {
       setLoadingData(true);
       try {
-        const [semList, taskList] = await Promise.all([
+        const [semList, taskList, todaySchedule] = await Promise.all([
           apiRequest("/api/semesters", { signal: controller.signal }),
           apiRequest("/api/tasks", { signal: controller.signal }),
+          apiRequest("/api/schedule/today", { signal: controller.signal }),
         ]);
 
         const active = semList.find((s) => s.is_active) || semList[0] || null;
         setActiveSemester(active);
+        setTodayPlan(todaySchedule);
 
         if (active) {
           const courseList = await apiRequest(
@@ -45,6 +48,7 @@ export default function DashboardPage() {
         if (err.name !== "AbortError") {
           setCourses([]);
           setUpcomingTasks([]);
+          setTodayPlan(null);
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -72,7 +76,10 @@ export default function DashboardPage() {
             </p>
           </div>
           <div className="toolbar-actions">
-            <Link to="/courses" className="primary-button link-button">
+            <Link to="/schedule" className="primary-button link-button">
+              Open Study Plan
+            </Link>
+            <Link to="/courses" className="secondary-button link-button">
               Manage Courses
             </Link>
             <Link to="/settings" className="secondary-button link-button">
@@ -81,11 +88,73 @@ export default function DashboardPage() {
           </div>
         </section>
 
+        <section className="card section-spacer">
+          <div className="toolbar-row section-spacer">
+            <div>
+              <h2 className="card-heading">
+                Today&apos;s Study Plan ({todayPlan?.date || "Today"})
+              </h2>
+              <p className="muted-meta">
+                {todayPlan
+                  ? `${todayPlan.completed_minutes} min completed • ${todayPlan.planned_minutes} min planned • ${todayPlan.daily_limit_minutes} min daily limit (${activeTimeZone})`
+                  : `Timezone: ${activeTimeZone}`}
+              </p>
+            </div>
+            <Link to="/schedule" className="text-link">
+              View full weekly plan →
+            </Link>
+          </div>
+
+          {loadingData ? (
+            <p className="subtitle">Loading today&apos;s schedule...</p>
+          ) : !todayPlan || todayPlan.sessions.length === 0 ? (
+            <p className="subtitle">
+              No study blocks scheduled for today yet.{" "}
+              <Link to="/schedule" className="text-link">
+                Generate your study plan
+              </Link>
+              .
+            </p>
+          ) : (
+            <ul className="item-list">
+              {todayPlan.sessions.slice(0, 4).map((session) => {
+                const seg =
+                  session.day_segments.find((s) => s.local_date === todayPlan.date) ||
+                  session.day_segments[0];
+                return (
+                  <li key={session.id} className="item-row">
+                    <div>
+                      <span
+                        className="course-code-badge"
+                        style={{
+                          backgroundColor: session.course_color_hex || "#2563eb",
+                        }}
+                      >
+                        {session.course_code}
+                      </span>{" "}
+                      <span className="item-title">{session.title}</span>
+                      <div className="muted-meta">
+                        {seg
+                          ? `${seg.start_label} – ${seg.end_label}`
+                          : `${session.local_start_time} – ${session.local_end_time}`}{" "}
+                        • {session.duration_minutes} min
+                      </div>
+                    </div>
+                    <span
+                      className={`session-status-pill status-${session.status.toLowerCase()}`}
+                    >
+                      {session.status}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
         <div className="dashboard-grid section-spacer">
           <section className="card">
-            <h2 className="card-heading">
-              Courses ({courses.length})
-            </h2>
+            <h2 className="card-heading">Courses ({courses.length})</h2>
             {loadingData ? (
               <p className="subtitle">Loading courses...</p>
             ) : courses.length === 0 ? (
@@ -107,10 +176,7 @@ export default function DashboardPage() {
                       >
                         {course.code}
                       </span>{" "}
-                      <Link
-                        to={`/courses/${course.id}`}
-                        className="text-link"
-                      >
+                      <Link to={`/courses/${course.id}`} className="text-link">
                         {course.title}
                       </Link>
                     </div>

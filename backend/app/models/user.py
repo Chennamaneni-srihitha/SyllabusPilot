@@ -42,3 +42,10 @@ class User(Base):
         passive_deletes=True,
         overlaps="courses,semester",
     )
+    study_sessions = relationship(
+        "StudySession",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        overlaps="course,study_sessions",
+    )
