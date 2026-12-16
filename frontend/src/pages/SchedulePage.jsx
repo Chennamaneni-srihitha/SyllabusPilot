@@ -6,8 +6,11 @@ import {
   downloadScheduleIcs,
   resolveScheduleDefaults,
   triggerBlobDownload,
+  updateStudySession,
 } from "../api/schedule.js";
+import FocusTimerCard from "../components/FocusTimerCard.jsx";
 import Navbar from "../components/Navbar.jsx";
+import SessionNotesEditor from "../components/SessionNotesEditor.jsx";
 import WorkloadHealthCard from "../components/WorkloadHealthCard.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import {
@@ -69,6 +72,10 @@ export default function SchedulePage() {
   const [workloadHealth, setWorkloadHealth] = useState(null);
   const [loadingHealth, setLoadingHealth] = useState(true);
   const [healthError, setHealthError] = useState("");
+
+  const [timerFocusRequest, setTimerFocusRequest] = useState(null);
+  const [activeTimerSessionId, setActiveTimerSessionId] = useState(null);
+  const focusNonceRef = useRef(0);
 
   useEffect(() => {
     setWeekStartKey(todayKey);
@@ -253,10 +260,7 @@ export default function SchedulePage() {
     setError("");
     setNotice("");
     try {
-      await apiRequest(`/api/sessions/${sessionId}`, {
-        method: "PATCH",
-        body: { status: newStatus },
-      });
+      await updateStudySession(sessionId, { status: newStatus });
       if (newStatus === "MISSED" || newStatus === "SKIPPED") {
         setNeedsRebalanceHint(true);
         setNotice(
@@ -269,6 +273,45 @@ export default function SchedulePage() {
     } catch (err) {
       setError(err.message || "Could not update session.");
     }
+  }
+
+  async function handleCompleteFromTimer(sessionId, payload) {
+    setError("");
+    setNotice("");
+    await updateStudySession(sessionId, payload);
+    setNotice("Focused study session marked COMPLETED.");
+    await loadSchedule();
+  }
+
+  async function handleSaveSessionNotes(sessionId, notesText) {
+    const updatedSession = await updateStudySession(sessionId, {
+      notes: notesText,
+    });
+    setTodaySummary((prev) =>
+      prev
+        ? {
+            ...prev,
+            sessions: prev.sessions.map((item) =>
+              item.id === sessionId
+                ? { ...item, notes: updatedSession.notes }
+                : item
+            ),
+          }
+        : prev
+    );
+    setWeekSessions((prev) =>
+      prev.map((item) =>
+        item.id === sessionId ? { ...item, notes: updatedSession.notes } : item
+      )
+    );
+  }
+
+  function handleFocusSessionInTimer(session) {
+    focusNonceRef.current += 1;
+    setTimerFocusRequest({
+      sessionId: session.id,
+      nonce: focusNonceRef.current,
+    });
   }
 
   const groupedWeek = useMemo(
@@ -588,6 +631,14 @@ export default function SchedulePage() {
           showActions={false}
         />
 
+        <FocusTimerCard
+          sessions={todaySummary?.sessions || []}
+          focusRequest={timerFocusRequest}
+          onSelectedSessionChange={setActiveTimerSessionId}
+          onCompleteSession={handleCompleteFromTimer}
+          onRefreshSchedule={loadSchedule}
+        />
+
         {/* Today's Plan */}
         <section className="card section-spacer">
           <div className="toolbar-row section-spacer">
@@ -659,9 +710,26 @@ export default function SchedulePage() {
                         • {session.duration_minutes} min total
                         {session.crosses_midnight ? " • Spans midnight" : ""}
                       </div>
+
+                      <SessionNotesEditor
+                        session={session}
+                        onSaveNotes={handleSaveSessionNotes}
+                      />
                     </div>
 
                     <div className="task-controls">
+                      {session.status === "PLANNED" && (
+                        <button
+                          type="button"
+                          className="secondary-button small-btn"
+                          disabled={activeTimerSessionId === session.id}
+                          onClick={() => handleFocusSessionInTimer(session)}
+                        >
+                          {activeTimerSessionId === session.id
+                            ? "In Timer"
+                            : "Focus"}
+                        </button>
+                      )}
                       {session.status !== "COMPLETED" && (
                         <button
                           type="button"
@@ -789,6 +857,11 @@ export default function SchedulePage() {
                             {segment.is_continuation && <span>← continued</span>}
                             {segment.continues_next_day && <span>continues →</span>}
                           </div>
+                          {session.notes && (
+                            <div className="week-block-note" title={session.notes}>
+                              Note: {session.notes}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>

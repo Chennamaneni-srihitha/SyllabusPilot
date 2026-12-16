@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiRequest } from "../api/client.js";
+import ConfirmModal from "../components/ConfirmModal.jsx";
 import Navbar from "../components/Navbar.jsx";
 
 const COLOR_PRESETS = [
@@ -40,6 +41,13 @@ export default function CoursesPage() {
   const [editingCourseId, setEditingCourseId] = useState(null);
   const [courseForm, setCourseForm] = useState(EMPTY_COURSE_FORM);
   const [savingCourse, setSavingCourse] = useState(false);
+
+  // Accessible delete confirmation modal state
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const pageHeadingRef = useRef(null);
+  const coursesListRef = useRef(null);
 
   const loadSemestersAndCourses = useCallback(async (preferredSemesterId) => {
     setLoading(true);
@@ -133,23 +141,9 @@ export default function CoursesPage() {
     }
   }
 
-  async function handleDeleteSemester(semester) {
-    if (
-      !window.confirm(
-        `Delete semester "${semester.name}" and ALL of its courses, topics, and tasks?`
-      )
-    ) {
-      return;
-    }
-    setError("");
-    setNotice("");
-    try {
-      await apiRequest(`/api/semesters/${semester.id}`, { method: "DELETE" });
-      setNotice(`Deleted semester "${semester.name}".`);
-      await loadSemestersAndCourses("");
-    } catch (err) {
-      setError(err.message || "Failed to delete semester.");
-    }
+  function requestDeleteSemester(semester) {
+    setDeleteError("");
+    setPendingDelete({ type: "semester", item: semester });
   }
 
   async function handleSubmitCourse(event) {
@@ -207,26 +201,57 @@ export default function CoursesPage() {
     });
   }
 
-  async function handleDeleteCourse(course) {
-    if (
-      !window.confirm(
-        `Delete "${course.code} — ${course.title}" and all its topics and tasks?`
-      )
-    ) {
+  function requestDeleteCourse(course) {
+    setDeleteError("");
+    setPendingDelete({ type: "course", item: course });
+  }
+
+  function closeDeleteModal() {
+    if (isDeleting) {
       return;
     }
+    setPendingDelete(null);
+    setDeleteError("");
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete || isDeleting) {
+      return;
+    }
+    setDeleteError("");
+    setIsDeleting(true);
     setError("");
     setNotice("");
+
     try {
-      await apiRequest(`/api/courses/${course.id}`, { method: "DELETE" });
-      if (editingCourseId === course.id) {
-        setEditingCourseId(null);
-        setCourseForm(EMPTY_COURSE_FORM);
+      if (pendingDelete.type === "semester") {
+        await apiRequest(`/api/semesters/${pendingDelete.item.id}`, {
+          method: "DELETE",
+        });
+        await loadSemestersAndCourses("");
+        setNotice(`Deleted semester "${pendingDelete.item.name}".`);
+        setPendingDelete(null);
+      } else {
+        await apiRequest(`/api/courses/${pendingDelete.item.id}`, {
+          method: "DELETE",
+        });
+        if (editingCourseId === pendingDelete.item.id) {
+          setEditingCourseId(null);
+          setCourseForm(EMPTY_COURSE_FORM);
+        }
+        await handleSelectSemester(selectedSemesterId);
+        setNotice(`Deleted course "${pendingDelete.item.code}".`);
+        setPendingDelete(null);
       }
-      setNotice(`Deleted course "${course.code}".`);
-      await handleSelectSemester(selectedSemesterId);
     } catch (err) {
-      setError(err.message || "Failed to delete course.");
+      setDeleteError(
+        err.message ||
+          (pendingDelete.type === "semester"
+            ? "Failed to delete semester."
+            : "Failed to delete course.")
+      );
+    } finally {
+      setIsDeleting(false);
     }
   }
 
@@ -241,7 +266,9 @@ export default function CoursesPage() {
       <main className="container">
         <section className="page-header">
           <div>
-            <h1>Semesters &amp; Courses</h1>
+            <h1 ref={pageHeadingRef} tabIndex={-1}>
+              Semesters &amp; Courses
+            </h1>
             <p className="subtitle">
               Organize your academic terms, course difficulty levels, and syllabi.
             </p>
@@ -354,7 +381,7 @@ export default function CoursesPage() {
                 <button
                   type="button"
                   className="danger-button"
-                  onClick={() => handleDeleteSemester(selectedSemester)}
+                  onClick={() => requestDeleteSemester(selectedSemester)}
                 >
                   Delete Semester
                 </button>
@@ -486,7 +513,7 @@ export default function CoursesPage() {
               </form>
             </section>
 
-            <section>
+            <section ref={coursesListRef} tabIndex={-1}>
               {loading ? (
                 <div className="card">
                   <p className="subtitle">Loading courses...</p>
@@ -562,7 +589,7 @@ export default function CoursesPage() {
                           <button
                             type="button"
                             className="danger-button"
-                            onClick={() => handleDeleteCourse(course)}
+                            onClick={() => requestDeleteCourse(course)}
                           >
                             Delete
                           </button>
@@ -576,6 +603,48 @@ export default function CoursesPage() {
           </div>
         )}
       </main>
+
+      <ConfirmModal
+        isOpen={Boolean(pendingDelete)}
+        title={
+          pendingDelete?.type === "semester"
+            ? "Delete Semester"
+            : "Delete Course"
+        }
+        description={
+          pendingDelete?.type === "semester" ? (
+            <>
+              Delete semester <strong>{pendingDelete.item.name}</strong> and all
+              of its courses, syllabus topics, and tasks? This action cannot be
+              undone.
+            </>
+          ) : pendingDelete?.type === "course" ? (
+            <>
+              Delete{" "}
+              <strong>
+                {pendingDelete.item.code} — {pendingDelete.item.title}
+              </strong>{" "}
+              and all of its syllabus topics and tasks? This action cannot be
+              undone.
+            </>
+          ) : null
+        }
+        confirmLabel={
+          pendingDelete?.type === "semester"
+            ? "Yes, Delete Semester"
+            : "Yes, Delete Course"
+        }
+        confirmingLabel="Deleting..."
+        cancelLabel="Cancel"
+        confirmVariant="danger"
+        isConfirming={isDeleting}
+        errorMessage={deleteError}
+        fallbackFocusRef={
+          pendingDelete?.type === "semester" ? pageHeadingRef : coursesListRef
+        }
+        onCancel={closeDeleteModal}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 }

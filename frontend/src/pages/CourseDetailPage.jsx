@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { isTaskOverdue } from "../api/analytics.js";
 import { apiRequest } from "../api/client.js";
+import ConfirmModal from "../components/ConfirmModal.jsx";
 import Navbar from "../components/Navbar.jsx";
 import TaskCoverageBar from "../components/TaskCoverageBar.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
@@ -43,6 +44,13 @@ export default function CourseDetailPage() {
   const [editingTaskId, setEditingTaskId] = useState(null);
   const [taskForm, setTaskForm] = useState(EMPTY_TASK_FORM);
   const [savingTask, setSavingTask] = useState(false);
+
+  // Accessible delete confirmation modal state
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const topicsHeadingRef = useRef(null);
+  const tasksHeadingRef = useRef(null);
 
   const loadCourse = useCallback(async () => {
     setLoading(true);
@@ -102,23 +110,9 @@ export default function CourseDetailPage() {
     }
   }
 
-  async function handleDeleteTopic(topic) {
-    if (
-      !window.confirm(
-        `Delete topic "${topic.title}"? Any linked tasks will remain intact (unlinked).`
-      )
-    ) {
-      return;
-    }
-    setError("");
-    setNotice("");
-    try {
-      await apiRequest(`/api/topics/${topic.id}`, { method: "DELETE" });
-      setNotice("Topic deleted. Linked tasks were preserved.");
-      await loadCourse();
-    } catch (err) {
-      setError(err.message || "Failed to delete topic.");
-    }
+  function requestDeleteTopic(topic) {
+    setDeleteError("");
+    setPendingDelete({ type: "topic", item: topic });
   }
 
   async function handleSubmitTask(event) {
@@ -197,22 +191,57 @@ export default function CourseDetailPage() {
     }
   }
 
-  async function handleDeleteTask(task) {
-    if (!window.confirm(`Delete task "${task.title}"?`)) {
+  function requestDeleteTask(task) {
+    setDeleteError("");
+    setPendingDelete({ type: "task", item: task });
+  }
+
+  function closeDeleteModal() {
+    if (isDeleting) {
       return;
     }
+    setPendingDelete(null);
+    setDeleteError("");
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete || isDeleting) {
+      return;
+    }
+    setDeleteError("");
+    setIsDeleting(true);
     setError("");
     setNotice("");
+
     try {
-      await apiRequest(`/api/tasks/${task.id}`, { method: "DELETE" });
-      if (editingTaskId === task.id) {
-        setEditingTaskId(null);
-        setTaskForm(EMPTY_TASK_FORM);
+      if (pendingDelete.type === "topic") {
+        await apiRequest(`/api/topics/${pendingDelete.item.id}`, {
+          method: "DELETE",
+        });
+        await loadCourse();
+        setNotice("Topic deleted. Linked tasks were preserved.");
+        setPendingDelete(null);
+      } else {
+        await apiRequest(`/api/tasks/${pendingDelete.item.id}`, {
+          method: "DELETE",
+        });
+        if (editingTaskId === pendingDelete.item.id) {
+          setEditingTaskId(null);
+          setTaskForm(EMPTY_TASK_FORM);
+        }
+        await loadCourse();
+        setNotice("Task deleted.");
+        setPendingDelete(null);
       }
-      setNotice("Task deleted.");
-      await loadCourse();
     } catch (err) {
-      setError(err.message || "Failed to delete task.");
+      setDeleteError(
+        err.message ||
+          (pendingDelete.type === "topic"
+            ? "Failed to delete topic."
+            : "Failed to delete task.")
+      );
+    } finally {
+      setIsDeleting(false);
     }
   }
 
@@ -264,7 +293,7 @@ export default function CourseDetailPage() {
               {/* Left Column: Syllabus Topics */}
               <section className="card">
                 <div className="section-header-row">
-                  <h2 className="card-heading">
+                  <h2 ref={topicsHeadingRef} tabIndex={-1} className="card-heading">
                     Syllabus Topics ({course.completed_topic_count}/
                     {course.topic_count})
                   </h2>
@@ -379,7 +408,7 @@ export default function CourseDetailPage() {
                         <button
                           type="button"
                           className="danger-button small-btn"
-                          onClick={() => handleDeleteTopic(topic)}
+                          onClick={() => requestDeleteTopic(topic)}
                         >
                           Delete
                         </button>
@@ -569,7 +598,7 @@ export default function CourseDetailPage() {
                   </div>
                 </form>
 
-                <h3 className="subheading">
+                <h3 ref={tasksHeadingRef} tabIndex={-1} className="subheading">
                   Tasks ({course.completed_task_count}/{course.task_count} done)
                 </h3>
 
@@ -629,7 +658,7 @@ export default function CourseDetailPage() {
                           <button
                             type="button"
                             className="danger-button small-btn"
-                            onClick={() => handleDeleteTask(task)}
+                            onClick={() => requestDeleteTask(task)}
                           >
                             Delete
                           </button>
@@ -643,6 +672,43 @@ export default function CourseDetailPage() {
           </>
         )}
       </main>
+
+      <ConfirmModal
+        isOpen={Boolean(pendingDelete)}
+        title={
+          pendingDelete?.type === "topic"
+            ? "Delete Syllabus Topic"
+            : "Delete Academic Task"
+        }
+        description={
+          pendingDelete?.type === "topic" ? (
+            <>
+              Delete topic <strong>{pendingDelete.item.title}</strong>? Any
+              linked assignments or exams will remain intact (unlinked).
+            </>
+          ) : pendingDelete?.type === "task" ? (
+            <>
+              Delete task <strong>{pendingDelete.item.title}</strong>? This
+              action cannot be undone.
+            </>
+          ) : null
+        }
+        confirmLabel={
+          pendingDelete?.type === "topic"
+            ? "Yes, Delete Topic"
+            : "Yes, Delete Task"
+        }
+        confirmingLabel="Deleting..."
+        cancelLabel="Cancel"
+        confirmVariant="danger"
+        isConfirming={isDeleting}
+        errorMessage={deleteError}
+        fallbackFocusRef={
+          pendingDelete?.type === "topic" ? topicsHeadingRef : tasksHeadingRef
+        }
+        onCancel={closeDeleteModal}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 }

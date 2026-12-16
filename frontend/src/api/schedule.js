@@ -1,4 +1,13 @@
-import { ApiError, apiDownloadBlob } from "./client.js";
+import { ApiError, apiDownloadBlob, apiRequest } from "./client.js";
+
+export const SESSION_STATUSES = Object.freeze([
+  "PLANNED",
+  "COMPLETED",
+  "MISSED",
+  "SKIPPED",
+]);
+
+export const SESSION_NOTES_MAX_LENGTH = 2000;
 
 export const SCHEDULE_DEFAULTS = Object.freeze({
   horizonDays: 21,
@@ -143,4 +152,72 @@ export function triggerBlobDownload(blob, filename = "syllabuspilot-schedule.ics
       URL.revokeObjectURL(objectUrl);
     }
   }
+}
+
+export function buildSessionUpdatePayload(payload = {}) {
+  if (!payload || typeof payload !== "object") {
+    throw new ApiError("Invalid session update payload.", {
+      status: 422,
+      code: "INVALID_SESSION_PAYLOAD",
+    });
+  }
+
+  const body = {};
+
+  if (Object.prototype.hasOwnProperty.call(payload, "status") && payload.status !== undefined) {
+    if (typeof payload.status !== "string" || !SESSION_STATUSES.includes(payload.status)) {
+      throw new ApiError("Invalid study session status.", {
+        status: 422,
+        code: "INVALID_SESSION_STATUS",
+      });
+    }
+    body.status = payload.status;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(payload, "notes") && payload.notes !== undefined) {
+    if (typeof payload.notes !== "string") {
+      throw new ApiError("Session notes must be a text string.", {
+        status: 422,
+        code: "INVALID_SESSION_NOTES",
+      });
+    }
+    if (payload.notes.length > SESSION_NOTES_MAX_LENGTH) {
+      throw new ApiError(
+        `Session notes must be ${SESSION_NOTES_MAX_LENGTH} characters or fewer.`,
+        {
+          status: 422,
+          code: "SESSION_NOTES_TOO_LONG",
+        }
+      );
+    }
+    body.notes = payload.notes;
+  }
+
+  if (Object.keys(body).length === 0) {
+    throw new ApiError("At least one field (status or notes) is required.", {
+      status: 422,
+      code: "EMPTY_SESSION_UPDATE",
+    });
+  }
+
+  return body;
+}
+
+export async function updateStudySession(sessionId, payload = {}, fetchOptions = {}) {
+  const parsedSessionId = Number(sessionId);
+  if (!Number.isInteger(parsedSessionId) || parsedSessionId <= 0) {
+    throw new ApiError("A valid study session ID is required.", {
+      status: 422,
+      code: "INVALID_SESSION_ID",
+    });
+  }
+
+  const body = buildSessionUpdatePayload(payload);
+
+  return apiRequest(`/api/sessions/${parsedSessionId}`, {
+    method: "PATCH",
+    body,
+    signal: fetchOptions.signal,
+    skipUnauthorizedHandler: fetchOptions.skipUnauthorizedHandler,
+  });
 }
