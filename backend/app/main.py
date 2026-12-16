@@ -11,6 +11,7 @@ from app.routers import (
     analytics,
     auth,
     courses,
+    rooms,
     schedule,
     semesters,
     syllabus,
@@ -52,6 +53,7 @@ app.include_router(syllabus.router)
 app.include_router(tasks.router)
 app.include_router(schedule.router)
 app.include_router(analytics.router)
+app.include_router(rooms.router)
 
 
 @app.get("/api/health")

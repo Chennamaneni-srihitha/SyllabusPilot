@@ -67,3 +67,16 @@ class User(Base):
         passive_deletes=True,
         overlaps="course,syllabus_imports",
     )
+    owned_study_rooms = relationship(
+        "StudyRoom",
+        foreign_keys="StudyRoom.owner_id",
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    study_room_memberships = relationship(
+        "StudyRoomMember",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
