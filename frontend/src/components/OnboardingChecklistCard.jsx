@@ -105,14 +105,6 @@ export default function OnboardingChecklistCard({
         </div>
 
         <div className="onboarding-header-actions">
-          {evaluation.nextStep && (
-            <Link
-              to={evaluation.nextStep.actionTo}
-              className="primary-button small-btn link-button"
-            >
-              Next: {evaluation.nextStep.actionLabel}
-            </Link>
-          )}
           <button
             type="button"
             className="secondary-button small-btn"

@@ -21,6 +21,8 @@ test("OnboardingChecklistCard reuses onboarding.js helpers, handles loading/erro
   assert.match(cardSource, /role="progressbar"/);
   assert.match(cardSource, /Show Setup Checklist/);
   assert.match(cardSource, /Dismiss setup checklist/);
+  assert.match(cardSource, /step\.actionTo/);
+  assert.equal(/Next:\s*\{evaluation\.nextStep/.test(cardSource), false);
 });
 
 test("DashboardPage integrates OnboardingChecklistCard using existing fetches without extra API requests", () => {
@@ -37,6 +39,8 @@ test("DashboardPage integrates OnboardingChecklistCard using existing fetches wi
   assert.match(dashboardSource, /semesters=\{semesters\}/);
   assert.match(dashboardSource, /allTasks=\{allTasks\}/);
   assert.match(dashboardSource, /loading=\{loadingData\}/);
+  assert.equal(/Open Study Plan/.test(dashboardSource), false);
+  assert.equal(/Manage Courses/.test(dashboardSource), false);
 });
 
 test("SettingsPage marks per-user preferences reviewed after saving preferences", () => {

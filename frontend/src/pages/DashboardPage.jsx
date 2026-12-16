@@ -131,17 +131,6 @@ export default function DashboardPage() {
                 : "Create your first semester and courses to start planning."}
             </p>
           </div>
-          <div className="toolbar-actions">
-            <Link to="/schedule" className="primary-button link-button">
-              Open Study Plan
-            </Link>
-            <Link to="/courses" className="secondary-button link-button">
-              Manage Courses
-            </Link>
-            <Link to="/settings" className="secondary-button link-button">
-              Preferences
-            </Link>
-          </div>
         </section>
 
         <OnboardingChecklistCard
