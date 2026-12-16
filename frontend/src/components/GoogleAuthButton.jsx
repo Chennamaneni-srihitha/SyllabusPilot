@@ -1,7 +1,11 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { GoogleLogin } from "@react-oauth/google";
 import { useAuth } from "../context/AuthContext.jsx";
+import {
+  GOOGLE_BUTTON_DEFAULT_WIDTH,
+  computeGoogleButtonWidth,
+} from "../utils/googleAuthLayout.js";
 
 const GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim();
 
@@ -9,6 +13,31 @@ export default function GoogleAuthButton({ onError }) {
   const { loginWithGoogle } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
+  const [buttonWidth, setButtonWidth] = useState(GOOGLE_BUTTON_DEFAULT_WIDTH);
+  const wrapperRef = useRef(null);
+
+  useLayoutEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) {
+      return undefined;
+    }
+
+    const syncWidth = () => {
+      const nextWidth = computeGoogleButtonWidth(wrapper.clientWidth);
+      setButtonWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+    };
+
+    syncWidth();
+
+    if (typeof ResizeObserver === "function") {
+      const observer = new ResizeObserver(syncWidth);
+      observer.observe(wrapper);
+      return () => observer.disconnect();
+    }
+
+    window.addEventListener("resize", syncWidth);
+    return () => window.removeEventListener("resize", syncWidth);
+  }, []);
 
   if (!GOOGLE_CLIENT_ID) {
     return (
@@ -38,14 +67,14 @@ export default function GoogleAuthButton({ onError }) {
   }
 
   return (
-    <div className="google-login-wrapper">
+    <div ref={wrapperRef} className="google-login-wrapper">
       {loading ? (
         <p className="subtitle oauth-loading">Verifying Google account...</p>
       ) : (
         <GoogleLogin
           onSuccess={handleGoogleSuccess}
           onError={() => onError?.("Google Sign-In was cancelled or failed.")}
-          width="300"
+          width={String(buttonWidth)}
           text="continue_with"
         />
       )}
