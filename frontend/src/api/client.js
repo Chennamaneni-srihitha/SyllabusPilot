@@ -1,5 +1,15 @@
-export const API_BASE_URL =
-  import.meta.env?.VITE_API_URL || "http://localhost:8000";
+export function resolveApiBaseUrl(rawUrl) {
+  if (rawUrl === undefined || rawUrl === null) {
+    return "http://localhost:8000";
+  }
+  const trimmed = String(rawUrl).trim();
+  if (trimmed === "") {
+    return "";
+  }
+  return trimmed.replace(/\/+$/, "");
+}
+
+export const API_BASE_URL = resolveApiBaseUrl(import.meta.env?.VITE_API_URL);
 
 const TOKEN_STORAGE_KEY = "syllabuspilot_token";
 

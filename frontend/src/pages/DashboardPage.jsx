@@ -7,6 +7,7 @@ import {
 } from "../api/analytics.js";
 import { apiRequest } from "../api/client.js";
 import Navbar from "../components/Navbar.jsx";
+import OnboardingChecklistCard from "../components/OnboardingChecklistCard.jsx";
 import WorkloadHealthCard from "../components/WorkloadHealthCard.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { formatUtcInTimeZone, resolveValidTimeZone } from "../utils/datetime.js";
@@ -15,11 +16,14 @@ export default function DashboardPage() {
   const { user } = useAuth();
   const activeTimeZone = resolveValidTimeZone(user?.timezone);
 
+  const [semesters, setSemesters] = useState([]);
   const [activeSemester, setActiveSemester] = useState(null);
   const [courses, setCourses] = useState([]);
+  const [allTasks, setAllTasks] = useState([]);
   const [upcomingTasks, setUpcomingTasks] = useState([]);
   const [todayPlan, setTodayPlan] = useState(null);
   const [loadingData, setLoadingData] = useState(true);
+  const [coreError, setCoreError] = useState("");
 
   const [workloadHealth, setWorkloadHealth] = useState(null);
   const [analyticsSummary, setAnalyticsSummary] = useState(null);
@@ -32,6 +36,7 @@ export default function DashboardPage() {
 
     async function loadCoreDashboard() {
       setLoadingData(true);
+      setCoreError("");
       try {
         const [semList, taskList, todaySchedule] = await Promise.all([
           apiRequest("/api/semesters", { signal: controller.signal }),
@@ -40,7 +45,9 @@ export default function DashboardPage() {
         ]);
 
         const active = semList.find((s) => s.is_active) || semList[0] || null;
+        setSemesters(semList);
         setActiveSemester(active);
+        setAllTasks(taskList);
         setTodayPlan(todaySchedule);
 
         if (active) {
@@ -58,9 +65,13 @@ export default function DashboardPage() {
         );
       } catch (err) {
         if (err.name !== "AbortError") {
+          setSemesters([]);
+          setActiveSemester(null);
           setCourses([]);
+          setAllTasks([]);
           setUpcomingTasks([]);
           setTodayPlan(null);
+          setCoreError(err?.message || "Failed to load dashboard data.");
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -132,6 +143,17 @@ export default function DashboardPage() {
             </Link>
           </div>
         </section>
+
+        <OnboardingChecklistCard
+          user={user}
+          semesters={semesters}
+          courses={courses}
+          allTasks={allTasks}
+          todayPlan={todayPlan}
+          analyticsSummary={analyticsSummary}
+          loading={loadingData}
+          error={coreError}
+        />
 
         <WorkloadHealthCard
           health={workloadHealth}

@@ -1615,7 +1615,141 @@ input:focus-visible {
   white-space: nowrap;
 }
 
+.onboarding-card {
+  border-color: #c7d7fe;
+}
+
+.onboarding-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.onboarding-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.onboarding-progress-track {
+  margin-bottom: 16px;
+}
+
+.onboarding-steps {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.onboarding-step {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background-color: #ffffff;
+}
+
+.onboarding-step-done {
+  background-color: #f8fafc;
+}
+
+.onboarding-step-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.82rem;
+  font-weight: 700;
+  background-color: #eff4ff;
+  color: var(--accent);
+  border: 1px solid #c7d7fe;
+  flex-shrink: 0;
+}
+
+.onboarding-step-badge.done {
+  background-color: var(--success-bg);
+  color: var(--success-text);
+  border-color: var(--success-border);
+}
+
+.onboarding-step-content {
+  min-width: 0;
+}
+
+.onboarding-step-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-weight: 700;
+  font-size: 0.94rem;
+  color: var(--text-main);
+}
+
+.onboarding-step-done .onboarding-step-title > span:first-child {
+  color: var(--text-muted);
+}
+
+.onboarding-status-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: #eff4ff;
+  color: var(--accent);
+}
+
+.onboarding-status-pill.done {
+  background-color: var(--success-bg);
+  color: var(--success-text);
+}
+
+.onboarding-step-desc {
+  margin-top: 2px;
+  font-size: 0.84rem;
+}
+
+.onboarding-step-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.onboarding-reopen-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+}
+
 @media (max-width: 760px) {
+  .onboarding-step {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .onboarding-step-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+
   .focus-timer-grid {
     grid-template-columns: 1fr;
   }

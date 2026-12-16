@@ -4,6 +4,7 @@ import Navbar from "../components/Navbar.jsx";
 import TimezoneSelect from "../components/TimezoneSelect.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { normalizeTimeZone } from "../utils/datetime.js";
+import { markPreferencesReviewed } from "../utils/onboarding.js";
 
 const NUMERIC_PREF_RULES = [
   { key: "weekday_max_minutes", label: "Weekday Max (minutes)", min: 30, max: 720 },
@@ -106,11 +107,15 @@ export default function SettingsPage() {
 
     setSaving(true);
     try {
-      await updatePreferences({
+      const updatedUser = await updatePreferences({
         name: trimmedName,
         timezone,
         ...parsedNumeric,
       });
+      const reviewedUserId = updatedUser?.id ?? user?.id;
+      if (reviewedUserId) {
+        markPreferencesReviewed(reviewedUserId);
+      }
       setSuccess("Study preferences saved.");
     } catch (err) {
       setError(err.message || "Failed to update preferences.");
