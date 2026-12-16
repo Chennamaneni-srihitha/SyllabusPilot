@@ -219,3 +219,10 @@ class StudyRoomLeaveOut(BaseModel):
     new_owner_user_id: int | None
     new_owner_name: str | None
     message: str
+
+
+class WsTicketOut(BaseModel):
+    """Short-lived single-use opaque ticket for authenticated WebSocket handshakes."""
+
+    ticket: str
+    expires_in_seconds: int

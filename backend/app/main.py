@@ -1,9 +1,11 @@
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
 from app.database import get_db, init_db
@@ -19,13 +21,29 @@ from app.routers import (
     topics,
     users,
 )
+from app.services.room_service import reset_all_room_presence_on_startup
+from app.services.room_ws_manager import room_ws_manager
+
+
+def _startup_initialize(target_app: FastAPI) -> None:
+    """Initialize database schema and clear any stale WebSocket presence flags."""
+    init_db()
+    db_provider = target_app.dependency_overrides.get(get_db, get_db)
+    gen = db_provider()
+    db = next(gen)
+    try:
+        reset_all_room_presence_on_startup(db, datetime.now(timezone.utc))
+    finally:
+        gen.close()
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(target_app: FastAPI):
     """Run one-time startup initialization before serving requests."""
-    init_db()
+    room_ws_manager.reset_runtime_state()
+    await run_in_threadpool(_startup_initialize, target_app)
     yield
+    room_ws_manager.reset_runtime_state()
 
 
 app = FastAPI(

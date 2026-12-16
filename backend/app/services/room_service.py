@@ -185,7 +185,7 @@ def _serialize_room_detail(
             display_name=member.user.name if member.user else "Student",
             role=member.role,
             study_status=member.study_status,
-            is_connected=member.is_connected,
+            is_connected=False if read_only else member.is_connected,
             last_seen_at=member.last_seen_at,
             joined_at=member.joined_at,
         )
@@ -473,13 +473,13 @@ def create_room(
         return _serialize_room_detail(tx_db, room, owner_member, now_utc)
 
 
-def join_room_by_invite(
+def join_room_with_status(
     db: Session,
     user: User,
     raw_invite_code: str,
     now_utc: datetime,
-) -> StudyRoomDetailOut:
-    """Join an active, non-expired room by invitation code without creating duplicates."""
+) -> tuple[StudyRoomDetailOut, bool]:
+    """Join an active room and return (detail, membership_changed)."""
     normalized_code = normalize_invite_code(raw_invite_code)
 
     with immediate_transaction(db) as tx_db:
@@ -505,6 +505,7 @@ def join_room_by_invite(
             .first()
         )
 
+        membership_changed = False
         if member is None:
             member = StudyRoomMember(
                 room_id=room.id,
@@ -518,6 +519,7 @@ def join_room_by_invite(
             )
             tx_db.add(member)
             room.state_version += 1
+            membership_changed = True
             tx_db.flush()
         elif member.left_at is not None:
             # Former members (including former owners) always rejoin strictly as MEMBER.
@@ -528,9 +530,21 @@ def join_room_by_invite(
             member.joined_at = now_utc
             member.last_seen_at = now_utc
             room.state_version += 1
+            membership_changed = True
             tx_db.flush()
 
-        return _serialize_room_detail(tx_db, room, member, now_utc)
+        return _serialize_room_detail(tx_db, room, member, now_utc), membership_changed
+
+
+def join_room_by_invite(
+    db: Session,
+    user: User,
+    raw_invite_code: str,
+    now_utc: datetime,
+) -> StudyRoomDetailOut:
+    """Join an active, non-expired room by invitation code without creating duplicates."""
+    detail, _ = join_room_with_status(db, user, raw_invite_code, now_utc)
+    return detail
 
 
 def get_room_detail(
@@ -765,6 +779,86 @@ def delete_room_goal(
         return _serialize_room_detail(tx_db, room, member, now_utc)
 
 
+def _execute_leave_room(
+    tx_db: Session,
+    user_id: int,
+    room_id: int,
+    now_utc: datetime,
+) -> tuple[StudyRoomLeaveOut, StudyRoomDetailOut]:
+    room, member = _get_mutable_room_and_active_member(
+        tx_db, user_id, room_id, now_utc
+    )
+
+    was_owner = room.owner_id == user_id or member.role == "OWNER"
+    member.left_at = now_utc
+    member.is_connected = False
+    member.last_seen_at = now_utc
+    member.role = "MEMBER"
+
+    room_closed = False
+    new_owner_user_id: int | None = None
+    new_owner_name: str | None = None
+
+    if was_owner:
+        next_owner_member = (
+            tx_db.query(StudyRoomMember)
+            .options(joinedload(StudyRoomMember.user))
+            .filter(
+                StudyRoomMember.room_id == room.id,
+                StudyRoomMember.left_at.is_(None),
+                StudyRoomMember.user_id != user_id,
+            )
+            .order_by(
+                StudyRoomMember.joined_at.asc(),
+                StudyRoomMember.id.asc(),
+            )
+            .first()
+        )
+        if next_owner_member is not None:
+            next_owner_member.role = "OWNER"
+            room.owner_id = next_owner_member.user_id
+            new_owner_user_id = next_owner_member.user_id
+            new_owner_name = (
+                next_owner_member.user.name if next_owner_member.user else "Student"
+            )
+            message = (
+                f"You left the study room. Ownership transferred to {new_owner_name}."
+            )
+        else:
+            _freeze_running_timer_if_needed(room, now_utc)
+            room.status = "CLOSED"
+            room.closed_at = now_utc
+            room_closed = True
+            message = "You left the room. Since no members remained, the room was closed."
+    else:
+        message = "You left the study room."
+
+    room.state_version += 1
+    tx_db.flush()
+
+    leave_out = StudyRoomLeaveOut(
+        room_id=room.id,
+        left_at=now_utc,
+        room_closed=room_closed,
+        new_owner_user_id=new_owner_user_id,
+        new_owner_name=new_owner_name,
+        message=message,
+    )
+    detail_out = _serialize_room_detail(tx_db, room, member, now_utc)
+    return leave_out, detail_out
+
+
+def leave_room_with_snapshot(
+    db: Session,
+    user_id: int,
+    room_id: int,
+    now_utc: datetime,
+) -> tuple[StudyRoomLeaveOut, StudyRoomDetailOut]:
+    """Leave an active room and return both the leave summary and updated room snapshot."""
+    with immediate_transaction(db) as tx_db:
+        return _execute_leave_room(tx_db, user_id, room_id, now_utc)
+
+
 def leave_room(
     db: Session,
     user_id: int,
@@ -772,66 +866,8 @@ def leave_room(
     now_utc: datetime,
 ) -> StudyRoomLeaveOut:
     """Leave an active room, transferring ownership or auto-closing if last member."""
-    with immediate_transaction(db) as tx_db:
-        room, member = _get_mutable_room_and_active_member(
-            tx_db, user_id, room_id, now_utc
-        )
-
-        was_owner = room.owner_id == user_id or member.role == "OWNER"
-        member.left_at = now_utc
-        member.is_connected = False
-        member.last_seen_at = now_utc
-        member.role = "MEMBER"
-
-        room_closed = False
-        new_owner_user_id: int | None = None
-        new_owner_name: str | None = None
-
-        if was_owner:
-            next_owner_member = (
-                tx_db.query(StudyRoomMember)
-                .options(joinedload(StudyRoomMember.user))
-                .filter(
-                    StudyRoomMember.room_id == room.id,
-                    StudyRoomMember.left_at.is_(None),
-                    StudyRoomMember.user_id != user_id,
-                )
-                .order_by(
-                    StudyRoomMember.joined_at.asc(),
-                    StudyRoomMember.id.asc(),
-                )
-                .first()
-            )
-            if next_owner_member is not None:
-                next_owner_member.role = "OWNER"
-                room.owner_id = next_owner_member.user_id
-                new_owner_user_id = next_owner_member.user_id
-                new_owner_name = (
-                    next_owner_member.user.name if next_owner_member.user else "Student"
-                )
-                message = (
-                    f"You left the study room. Ownership transferred to {new_owner_name}."
-                )
-            else:
-                _freeze_running_timer_if_needed(room, now_utc)
-                room.status = "CLOSED"
-                room.closed_at = now_utc
-                room_closed = True
-                message = "You left the room. Since no members remained, the room was closed."
-        else:
-            message = "You left the study room."
-
-        room.state_version += 1
-        tx_db.flush()
-
-        return StudyRoomLeaveOut(
-            room_id=room.id,
-            left_at=now_utc,
-            room_closed=room_closed,
-            new_owner_user_id=new_owner_user_id,
-            new_owner_name=new_owner_name,
-            message=message,
-        )
+    leave_out, _ = leave_room_with_snapshot(db, user_id, room_id, now_utc)
+    return leave_out
 
 
 def close_room(
@@ -873,6 +909,209 @@ def close_room(
         room.closed_at = now_utc
         member.last_seen_at = now_utc
         room.state_version += 1
+        tx_db.query(StudyRoomMember).filter(
+            StudyRoomMember.room_id == room.id,
+            StudyRoomMember.is_connected.is_(True),
+        ).update({"is_connected": False}, synchronize_session="fetch")
         tx_db.flush()
 
         return _serialize_room_detail(tx_db, room, member, now_utc)
+
+
+def validate_room_ws_ticket_eligibility(
+    db: Session,
+    user_id: int,
+    room_id: int,
+    now_utc: datetime,
+) -> None:
+    """Verify the user is an active member of an active, non-expired room."""
+    _get_mutable_room_and_active_member(db, user_id, room_id, now_utc)
+
+
+def verify_ws_handshake_access(
+    db: Session,
+    user_id: int,
+    room_id: int,
+    now_utc: datetime,
+) -> bool:
+    """Return True if user exists and holds active membership in an active room."""
+    row = (
+        db.query(StudyRoom, StudyRoomMember, User)
+        .join(StudyRoomMember, StudyRoomMember.room_id == StudyRoom.id)
+        .join(User, User.id == StudyRoomMember.user_id)
+        .filter(
+            StudyRoom.id == room_id,
+            StudyRoomMember.user_id == user_id,
+            StudyRoomMember.left_at.is_(None),
+        )
+        .first()
+    )
+    if row is None:
+        return False
+
+    room, _, _ = row
+    return not is_room_read_only(room, now_utc)
+
+
+def mark_ws_member_online(
+    db: Session,
+    user_id: int,
+    room_id: int,
+    now_utc: datetime,
+) -> tuple[StudyRoomDetailOut | None, bool]:
+    """Mark an active member connected via WebSocket and return (snapshot, became_online)."""
+    with immediate_transaction(db) as tx_db:
+        row = (
+            tx_db.query(StudyRoom, StudyRoomMember)
+            .join(StudyRoomMember, StudyRoomMember.room_id == StudyRoom.id)
+            .filter(
+                StudyRoom.id == room_id,
+                StudyRoomMember.user_id == user_id,
+                StudyRoomMember.left_at.is_(None),
+            )
+            .first()
+        )
+        if row is None:
+            return None, False
+
+        room, member = row
+        if is_room_read_only(room, now_utc):
+            return None, False
+
+        became_online = not member.is_connected
+        member.last_seen_at = now_utc
+        if became_online:
+            member.is_connected = True
+            if member.study_status == "AWAY":
+                member.study_status = "STUDYING"
+            room.state_version += 1
+        tx_db.flush()
+
+        return _serialize_room_detail(tx_db, room, member, now_utc), became_online
+
+
+def mark_ws_member_offline(
+    db: Session,
+    user_id: int,
+    room_id: int,
+    now_utc: datetime,
+) -> StudyRoomDetailOut | None:
+    """Mark a disconnected active member offline and AWAY after grace timeout."""
+    with immediate_transaction(db) as tx_db:
+        row = (
+            tx_db.query(StudyRoom, StudyRoomMember)
+            .join(StudyRoomMember, StudyRoomMember.room_id == StudyRoom.id)
+            .filter(
+                StudyRoom.id == room_id,
+                StudyRoomMember.user_id == user_id,
+                StudyRoomMember.left_at.is_(None),
+            )
+            .first()
+        )
+        if row is None:
+            return None
+
+        room, member = row
+        if is_room_read_only(room, now_utc):
+            return None
+
+        if not member.is_connected and member.study_status == "AWAY":
+            return None
+
+        member.is_connected = False
+        member.study_status = "AWAY"
+        member.last_seen_at = now_utc
+        room.state_version += 1
+        tx_db.flush()
+
+        return _serialize_room_detail(tx_db, room, member, now_utc)
+
+
+def check_ws_heartbeat_and_expiry(
+    db: Session,
+    user_id: int,
+    room_id: int,
+    now_utc: datetime,
+) -> tuple[str, StudyRoomDetailOut | None]:
+    """Validate active room/membership on heartbeat and detect live room expiry."""
+    row = (
+        db.query(StudyRoom, StudyRoomMember)
+        .join(StudyRoomMember, StudyRoomMember.room_id == StudyRoom.id)
+        .filter(
+            StudyRoom.id == room_id,
+            StudyRoomMember.user_id == user_id,
+        )
+        .first()
+    )
+    if row is None:
+        return "REVOKED", None
+
+    room, member = row
+    if member.left_at is not None:
+        return "REVOKED", None
+
+    if is_room_read_only(room, now_utc):
+        with immediate_transaction(db) as tx_db:
+            tx_row = (
+                tx_db.query(StudyRoom, StudyRoomMember)
+                .join(StudyRoomMember, StudyRoomMember.room_id == StudyRoom.id)
+                .filter(
+                    StudyRoom.id == room_id,
+                    StudyRoomMember.user_id == user_id,
+                    StudyRoomMember.left_at.is_(None),
+                )
+                .first()
+            )
+            if tx_row is None:
+                return "REVOKED", None
+
+            tx_room, tx_member = tx_row
+            cleared_count = (
+                tx_db.query(StudyRoomMember)
+                .filter(
+                    StudyRoomMember.room_id == tx_room.id,
+                    StudyRoomMember.is_connected.is_(True),
+                )
+                .update({"is_connected": False}, synchronize_session="fetch")
+            )
+            if cleared_count:
+                tx_room.state_version += 1
+            tx_db.flush()
+            return "CLOSED_OR_EXPIRED", _serialize_room_detail(
+                tx_db, tx_room, tx_member, now_utc
+            )
+
+    # Throttle last_seen_at writes during frequent pings to reduce SQLite lock churn.
+    if (now_utc - member.last_seen_at).total_seconds() >= 30:
+        with immediate_transaction(db) as tx_db:
+            tx_member = (
+                tx_db.query(StudyRoomMember)
+                .filter(
+                    StudyRoomMember.id == member.id,
+                    StudyRoomMember.left_at.is_(None),
+                )
+                .first()
+            )
+            if tx_member is not None:
+                tx_member.last_seen_at = now_utc
+                tx_db.flush()
+
+    return "OK", None
+
+
+def reset_all_room_presence_on_startup(db: Session, now_utc: datetime) -> int:
+    """Clear stale online flags after server restart or crash."""
+    with immediate_transaction(db) as tx_db:
+        updated = (
+            tx_db.query(StudyRoomMember)
+            .filter(StudyRoomMember.is_connected.is_(True))
+            .update(
+                {
+                    "is_connected": False,
+                    "study_status": "AWAY",
+                    "last_seen_at": now_utc,
+                },
+                synchronize_session=False,
+            )
+        )
+        return int(updated or 0)

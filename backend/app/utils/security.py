@@ -52,6 +52,24 @@ def create_access_token(
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
+def get_user_from_jwt_token(raw_token: str, db: Session) -> User | None:
+    """Decode and validate a JWT access token and return the matching User or None."""
+    try:
+        payload = jwt.decode(
+            raw_token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+        )
+        subject = payload.get("sub")
+        if subject is None:
+            return None
+        user_id = int(subject)
+    except (jwt.InvalidTokenError, ValueError):
+        return None
+
+    return db.query(User).filter(User.id == user_id).first()
+
+
 def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
@@ -66,20 +84,7 @@ def get_current_user(
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise credentials_exception
 
-    try:
-        payload = jwt.decode(
-            credentials.credentials,
-            settings.jwt_secret_key,
-            algorithms=[settings.jwt_algorithm],
-        )
-        subject = payload.get("sub")
-        if subject is None:
-            raise credentials_exception
-        user_id = int(subject)
-    except (jwt.InvalidTokenError, ValueError):
-        raise credentials_exception
-
-    user = db.query(User).filter(User.id == user_id).first()
+    user = get_user_from_jwt_token(credentials.credentials, db)
     if user is None:
         raise credentials_exception
 
