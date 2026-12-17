@@ -10,6 +10,8 @@ import LoginPage from "./pages/LoginPage.jsx";
 import RegisterPage from "./pages/RegisterPage.jsx";
 import SchedulePage from "./pages/SchedulePage.jsx";
 import SettingsPage from "./pages/SettingsPage.jsx";
+import StudyRoomDetailPage from "./pages/StudyRoomDetailPage.jsx";
+import StudyRoomsPage from "./pages/StudyRoomsPage.jsx";
 import SyllabusImportPage from "./pages/SyllabusImportPage.jsx";
 import TasksPage from "./pages/TasksPage.jsx";
 
@@ -75,6 +77,22 @@ function AppRoutes() {
             element={
               <ProtectedRoute>
                 <AnalyticsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rooms"
+            element={
+              <ProtectedRoute>
+                <StudyRoomsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rooms/:roomId"
+            element={
+              <ProtectedRoute>
+                <StudyRoomDetailPage />
               </ProtectedRoute>
             }
           />

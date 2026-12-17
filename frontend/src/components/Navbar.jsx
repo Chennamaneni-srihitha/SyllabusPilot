@@ -53,6 +53,14 @@ export default function Navbar() {
             Analytics
           </NavLink>
           <NavLink
+            to="/rooms"
+            className={({ isActive }) =>
+              isActive ? "nav-link active" : "nav-link"
+            }
+          >
+            Study Rooms
+          </NavLink>
+          <NavLink
             to="/settings"
             className={({ isActive }) =>
               isActive ? "nav-link active" : "nav-link"

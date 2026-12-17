@@ -11,6 +11,53 @@ export function resolveApiBaseUrl(rawUrl) {
 
 export const API_BASE_URL = resolveApiBaseUrl(import.meta.env?.VITE_API_URL);
 
+export function resolveWsBaseUrl(
+  apiBaseUrl = API_BASE_URL,
+  locationLike = typeof window !== "undefined" ? window.location : undefined
+) {
+  const cleaned = resolveApiBaseUrl(apiBaseUrl);
+  if (cleaned) {
+    if (/^https:\/\//i.test(cleaned)) {
+      return cleaned.replace(/^https:\/\//i, "wss://");
+    }
+    if (/^http:\/\//i.test(cleaned)) {
+      return cleaned.replace(/^http:\/\//i, "ws://");
+    }
+    if (/^wss?:\/\//i.test(cleaned)) {
+      return cleaned;
+    }
+  }
+
+  if (locationLike && typeof locationLike.host === "string" && locationLike.host) {
+    const wsProtocol = locationLike.protocol === "https:" ? "wss:" : "ws:";
+    return `${wsProtocol}//${locationLike.host}`;
+  }
+
+  return "";
+}
+
+export function buildWebSocketUrl(
+  path,
+  queryParams = {},
+  {
+    apiBaseUrl = API_BASE_URL,
+    locationLike = typeof window !== "undefined" ? window.location : undefined,
+  } = {}
+) {
+  const normalizedPath = String(path || "").startsWith("/")
+    ? String(path)
+    : `/${String(path || "")}`;
+  const base = resolveWsBaseUrl(apiBaseUrl, locationLike);
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(queryParams || {})) {
+    if (value !== undefined && value !== null && String(value) !== "") {
+      search.set(key, String(value));
+    }
+  }
+  const qs = search.toString();
+  return `${base}${normalizedPath}${qs ? `?${qs}` : ""}`;
+}
+
 const TOKEN_STORAGE_KEY = "syllabuspilot_token";
 
 let unauthorizedHandler = null;
