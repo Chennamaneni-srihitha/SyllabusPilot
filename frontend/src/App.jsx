@@ -2,6 +2,7 @@ import { GoogleOAuthProvider } from "@react-oauth/google";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import ProtectedRoute from "./components/ProtectedRoute.jsx";
 import { AuthProvider } from "./context/AuthContext.jsx";
+import { ThemeProvider } from "./context/ThemeContext.jsx";
 import AnalyticsPage from "./pages/AnalyticsPage.jsx";
 import CourseDetailPage from "./pages/CourseDetailPage.jsx";
 import CoursesPage from "./pages/CoursesPage.jsx";
@@ -114,12 +115,18 @@ function AppRoutes() {
 
 export default function App() {
   if (!GOOGLE_CLIENT_ID) {
-    return <AppRoutes />;
+    return (
+      <ThemeProvider>
+        <AppRoutes />
+      </ThemeProvider>
+    );
   }
 
   return (
-    <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
-      <AppRoutes />
-    </GoogleOAuthProvider>
+    <ThemeProvider>
+      <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
+        <AppRoutes />
+      </GoogleOAuthProvider>
+    </ThemeProvider>
   );
 }

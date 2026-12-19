@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import GoogleAuthButton from "../components/GoogleAuthButton.jsx";
+import ThemeToggle from "../components/ThemeToggle.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 
 export default function RegisterPage() {
@@ -42,7 +43,10 @@ export default function RegisterPage() {
       <section className="card auth-card">
         <header className="brand-header">
           <h1 className="brand-title">Create Account</h1>
-          <span className="phase-tag">Phase 1B</span>
+          <div className="brand-header-actions">
+            <ThemeToggle />
+            <span className="phase-tag">Phase 1B</span>
+          </div>
         </header>
 
         <p className="subtitle">

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { SCHEDULE_DEFAULTS, resolveScheduleDefaults } from "../api/schedule.js";
 import Navbar from "../components/Navbar.jsx";
+import ThemeToggle from "../components/ThemeToggle.jsx";
 import TimezoneSelect from "../components/TimezoneSelect.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
+import { useTheme } from "../context/ThemeContext.jsx";
 import { normalizeTimeZone } from "../utils/datetime.js";
 import { markPreferencesReviewed } from "../utils/onboarding.js";
 
@@ -18,6 +20,7 @@ const NUMERIC_PREF_RULES = [
 
 export default function SettingsPage() {
   const { user, updatePreferences } = useAuth();
+  const { isDark } = useTheme();
   const initialSchedule = resolveScheduleDefaults(user);
 
   const [name, setName] = useState(user?.name || "");
@@ -129,6 +132,18 @@ export default function SettingsPage() {
       <Navbar />
 
       <main className="container narrow-container">
+        <section className="card section-spacer">
+          <div className="section-header-row">
+            <div>
+              <h2 className="card-heading">Appearance</h2>
+              <p className="muted-meta">
+                Current theme: <strong>{isDark ? "Dark Mode" : "Light Mode"}</strong>. Saved locally in this browser.
+              </p>
+            </div>
+            <ThemeToggle variant="full" />
+          </div>
+        </section>
+
         <section className="card">
           <h1 className="card-heading">Study Preferences</h1>
           <p className="subtitle">

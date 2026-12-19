@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import GoogleAuthButton from "../components/GoogleAuthButton.jsx";
+import ThemeToggle from "../components/ThemeToggle.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 
 export default function LoginPage() {
@@ -36,7 +37,10 @@ export default function LoginPage() {
       <section className="card auth-card">
         <header className="brand-header">
           <h1 className="brand-title">SyllabusPilot</h1>
-          <span className="phase-tag">Phase 1B</span>
+          <div className="brand-header-actions">
+            <ThemeToggle />
+            <span className="phase-tag">Phase 1B</span>
+          </div>
         </header>
 
         <p className="subtitle">Sign in to manage your courses and study plan.</p>

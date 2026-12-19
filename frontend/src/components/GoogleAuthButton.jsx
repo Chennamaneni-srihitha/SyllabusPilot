@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { GoogleLogin } from "@react-oauth/google";
 import { useAuth } from "../context/AuthContext.jsx";
+import { useTheme } from "../context/ThemeContext.jsx";
 import {
   GOOGLE_BUTTON_DEFAULT_WIDTH,
   computeGoogleButtonWidth,
@@ -11,6 +12,7 @@ const GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID || "").trim();
 
 export default function GoogleAuthButton({ onError }) {
   const { loginWithGoogle } = useAuth();
+  const { theme } = useTheme();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [buttonWidth, setButtonWidth] = useState(GOOGLE_BUTTON_DEFAULT_WIDTH);
@@ -72,9 +74,11 @@ export default function GoogleAuthButton({ onError }) {
         <p className="subtitle oauth-loading">Verifying Google account...</p>
       ) : (
         <GoogleLogin
+          key={theme}
           onSuccess={handleGoogleSuccess}
           onError={() => onError?.("Google Sign-In was cancelled or failed.")}
           width={String(buttonWidth)}
+          theme={theme === "dark" ? "filled_black" : "outline"}
           text="continue_with"
         />
       )}
