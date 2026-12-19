@@ -1,347 +1,414 @@
 # SyllabusPilot
 
-SyllabusPilot is a full-stack academic study planner built with **React + Vite** and **FastAPI + SQLAlchemy + SQLite**. It helps students organize semesters, courses, syllabus topics, assignments, and exams; parse text-based PDF syllabi with Google Gemini; generate deterministic timezone-aware study schedules; track study analytics and workload health; run focused countdown study sessions with notes; and export plans to `.ics` calendars.
+**SyllabusPilot is an adaptive AI-powered study planner that turns syllabi and exam dates into an evolving study schedule.**
+
+SyllabusPilot combines deterministic local PDF syllabus parsing (with optional Gemini AI extraction), a 100% deterministic deadline- and workload-aware scheduling engine, live workload health diagnostics, personal focus sessions, `.ics` calendar export, Light/Dark Mode theming, and real-time Collaborative Study Rooms over WebSockets.
 
 ---
 
-## Key Features (Implemented & Verified)
+## 1. Project Overview & Problem Statement
 
-- **Authentication & User Isolation**
-  - Email/password registration and login using `bcrypt` password hashing and Bearer JWT access tokens.
-  - Optional Google Sign-In using official OAuth 2.0 ID token verification (`GOOGLE_CLIENT_ID` / `VITE_GOOGLE_CLIENT_ID`).
-  - Strict per-user data isolation across all academic, schedule, analytics, and import endpoints.
-- **Academic Organization & IANA Timezone Preferences**
-  - Semesters (with atomic single active-semester selection), courses (credits, difficulty, color tag), syllabus topics, and academic tasks (`ASSIGNMENT`, `EXAM`, `QUIZ`, `PROJECT`, `READING`).
-  - Searchable, regionally grouped IANA timezone selector (with `Asia/Kolkata` preference and DST-safe UTC storage/conversion).
-  - Saved scheduling preferences: weekday/weekend max study minutes, default block duration, weekday/weekend preferred start hours, default break duration, and default planning horizon.
-- **Deterministic Study Scheduling Engine**
-  - Priority scoring driven by task urgency, grade weight, course difficulty, and difficulty overrides.
-  - Enforces daily study limits, preferred weekday/weekend start hours, break padding, exam preparation buffer (relaxing gracefully before hard deadlines), and conflict-free non-overlapping study blocks.
-  - Preserves historical `COMPLETED`, `MISSED`, and `SKIPPED` blocks as well as earlier `PLANNED` sessions during rebalancing.
-- **Modular AI Syllabus PDF Parser (Google Gemini)**
-  - Uploads text-based syllabus PDFs (up to `10 MB` and `60` pages) and extracts structured topics, units, week numbers, subtopics, page references, and confidence/uncertainty notes.
-  - Prompt-injection safeguards treat PDF content strictly as untrusted data.
-  - Explicit student review/edit/reorder/approval workflow with server-side parse drafts, SHA-256 duplicate-PDF detection, request fingerprinting, idempotency protection, and atomic **Append** or confirmed **Replace** imports.
-  - Scanned/image-only PDFs are detected cleanly via the modular `OCRProvider` / `NoOpOCRProvider` abstraction and return `OCR_REQUIRED`.
-- **Workload Health, Task Coverage & Study Analytics**
-  - Task-level coverage bars distinguishing completed work, remaining work, and upcoming scheduled minutes.
-  - Live workload health status (`healthy`, `caution`, `overloaded`), score (`0–100`), dry-run feasibility checks, and deduplicated alerts.
-  - Study analytics dashboard across `4`/`6`/`8`/`12`-week windows, user-wide study streaks, course distributions, and task-type rollups.
-- **Interactive Focus Timer, Session Notes & Calendar Export**
-  - Countdown focus timer supporting today's `PLANNED` sessions and standalone custom durations (`1–480` min), monotonic (`performance.now()`) + wall-clock anomaly detection, throttled-tab visibility resync, frozen target time at `00:00`, no automatic session completion, stale-session reconciliation, and explicit confirmation without overwriting existing notes.
-  - Inline session notes editor (`2000`-character limit, explicit save/cancel/clear) that syncs across Today's Study Plan, the 7-day grid, and exported `.ics` events.
-  - RFC 5545 `.ics` calendar export with deployment-scoped UUIDv5 UIDs, UTF-8 octets folding, and optional planned sessions, completed sessions, and task deadlines.
-  - Dashboard **Getting Started Checklist** tracking live active-semester setup progress with per-user dismiss/reopen persistence, plus accessible `ConfirmModal` dialogs across destructive actions.
+Students frequently face three connected bottlenecks: turning dense syllabus PDFs into structured topics, deciding what to study each day when deadlines overlap across multiple courses, and recovering cleanly when sessions are missed or plans change.
+
+SyllabusPilot separates **syllabus extraction** from **study scheduling** so plans stay fast, predictable, transparent, and usable offline without paid API keys:
+
+- **Deterministic Local PDF Parsing (Default) + Optional Gemini AI**: Uploading a syllabus PDF defaults to `LocalSyllabusParser` (`SYLLABUS_PARSER_MODE=local`), which extracts units, chapters, weeks, topics, subtopics, and page references deterministically from selectable PDF text without requiring a Gemini API key. Gemini AI (`SYLLABUS_PARSER_MODE=gemini`) is strictly optional and still produces a temporary review draft requiring explicit student approval before import.
+- **100% Deterministic Adaptive Scheduling**: Study sessions are never generated by an LLM. The scheduling engine (`generate_schedule()`) computes conflict-free study blocks directly from your active semester courses, tasks, exam dates, time estimates, daily study caps, and preferred start hours.
+- **Evolving Schedule When You Fall Behind**: Completed sessions stay preserved, missed or skipped sessions free time for replanning, and two-layer workload health diagnostics warn early when remaining hours exceed available capacity before deadlines.
+- **Real-Time Collaborative Study Rooms**: Private, invite-only rooms provide synchronized focus timers, multi-tab online presence, and shared group goals over authenticated WebSockets without exposing personal academic records.
 
 ---
 
-## Tech Stack & Architecture
+## Engineering Highlights
 
-- **Frontend:** React 18, React Router DOM 6, Vite 6, plain HTML/CSS (`frontend/`)
-- **Backend:** Python 3.11+, FastAPI, Uvicorn, SQLAlchemy 2, Pydantic Settings (`backend/`)
-- **Database:** SQLite with foreign-key enforcement (`PRAGMA foreign_keys = ON;`), `busy_timeout = 5000`, and WAL mode (`PRAGMA journal_mode = WAL;`)
-- **AI / Auth Integrations (Optional):** `google-genai` (Gemini API), `google-auth`, `@react-oauth/google`, `pypdf`
-- **Container Packaging:** Python 3.11 slim backend (`appuser` non-root, single Uvicorn worker) + multi-stage Node 20 Alpine / Nginx Alpine frontend reverse-proxying `/api/` to `backend:8000`
+- **Zero-LLM Deterministic Scheduler with DST & Exam Buffer Awareness**: Resolves `ZoneInfo` spring-forward gaps and fall-back folds (`resolve_local_time`), splits cross-midnight sessions (`compute_day_segments`), preserves completed/in-progress intervals, applies a two-pass soft 1-day exam prep buffer, and interleaves courses within a `15.0`-point tolerance.
+- **Local-First, Human-in-the-Loop Idempotent Syllabus Pipeline**: Bounds PDF streaming (`10 MB` default), extracts selectable text with `pypdf`, parses structure via `LocalSyllabusParser` (or optional `GeminiSyllabusClient`) into time-limited `SyllabusParseDraft` records, and guarantees idempotent `REPLACE`/`APPEND` imports via `(user_id, course_id, client_request_id)` + SHA-256 request fingerprints inside SQLite `BEGIN IMMEDIATE` transactions.
+- **Tenant-Isolated Composite Foreign Keys & SQLite WAL Concurrency**: Enforces ownership at the database constraint layer using composite `(id, user_id)` foreign keys across semesters, courses, topics, drafts, imports, tasks, and sessions, paired with `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, and `immediate_transaction` write locking.
+- **Hardened Single-Use Ticket WebSockets & Server-Anchored Sync**: Issues 30-second single-use opaque tickets consumed atomically before `websocket.accept()` (zero JWTs in WebSocket URLs), deduplicates multi-tab presence with a 5-second disconnect grace period, enforces room expiry during heartbeats (`4410`), reconciles REST/WS events via monotonic `state_version`, and drives countdown timers smoothly from `performance.now()`.
+- **Pre-Paint Theme Persistence & Accessible UI Architecture**: Applies saved Light/Dark themes synchronously before first paint (`index.html` + `ThemeContext`), pairs semantic CSS custom properties (`global.css`) with `color-scheme` and `prefers-reduced-motion`, and implements focus-trapped accessible confirmation dialogs (`ConfirmModal`).
 
-### Repository Structure
+---
+
+## 2. Features & Capabilities
+
+### Authentication & Preferences
+- Email/password registration and login (`bcrypt` + HS256 JWT) plus optional Google Sign-In (`google-auth` ID-token verification + `@react-oauth/google`).
+- User preferences with validated bounds: IANA `timezone` (with alias normalization, e.g., `Asia/Calcutta` -> `Asia/Kolkata`), `weekday_max_minutes` (`30–720`, default `180`), `weekend_max_minutes` (`30–720`, default `240`), `default_session_minutes` (`15–180`, default `50`), `weekday_start_hour` (`0–23`, default `18`), `weekend_start_hour` (`0–23`, default `10`), `default_break_minutes` (`0–30`, default `10`), and `default_horizon_days` (`1–60`, default `21`).
+
+### Academic Management
+- Semesters with atomic active-semester switching (partial unique SQLite index `uq_one_active_semester_per_user`).
+- Courses with course codes, credits, difficulty (`1–5`), and custom color tags.
+- Syllabus topics (units, chapters, subtopics JSON, week numbers, page references, completion flags).
+- Academic tasks (`ASSIGNMENT`, `EXAM`, `QUIZ`, `PROJECT`, `READING`) with due dates, estimated minutes, `weight_percent`, optional `difficulty_override`, and status (`TODO`, `IN_PROGRESS`, `COMPLETED`).
+
+### Syllabus PDF Import (Local Default + Optional Gemini AI)
+- Bounded PDF uploads (`10 MB` default), PDF header validation, SHA-256 hashing, and selectable text extraction via `pypdf` (`OCRProvider` hook returns `OCR_REQUIRED` when an image-only scanned PDF contains no extractable text).
+- **Default local extraction (`SYLLABUS_PARSER_MODE=local`)**: `LocalSyllabusParser` detects Unit/Module, Chapter/Section, Week, decimal (`1.1`, `1.1.1`), numbered, bullet, and comma-separated topics deterministically without external API calls or keys.
+- **Optional Gemini extraction (`SYLLABUS_PARSER_MODE=gemini`)**: Delegates normalized text to `GeminiSyllabusClient` (`gemini-2.5-flash` default) when explicitly configured with `GEMINI_API_KEY`.
+- Stores temporary server-side drafts (`120` min TTL default), detects matching prior SHA-256 PDF imports, and lets students edit, rename, reorder, add, or remove topics before atomic `REPLACE` or `APPEND` import.
+
+### Adaptive Deterministic Scheduling & Replanning
+- Generates `PLANNED` sessions across the configured horizon (`1–60` days), supporting temporary per-run overrides without overwriting saved Settings defaults.
+- Supports session status updates (`PLANNED`, `COMPLETED`, `MISSED`, `SKIPPED`), duration/time edits, and up to `2,000`-character session notes; replanning preserves completed work and reallocates missed/skipped/remaining workload.
+
+### Task Coverage, Workload Health & Study Analytics
+- Bulk `GROUP BY` task coverage metrics (`completed_minutes`, `planned_minutes`, `remaining_minutes = max(0, estimated - completed)`, `unscheduled_minutes`, `coverage_percent`).
+- Two-layer **Workload Health** (`GET /api/analytics/workload-health`): inspects the saved schedule (stale elapsed `PLANNED` sessions, unscheduled tasks, missed/skipped sessions, overloaded upcoming days, 7-day approaching & overdue deadlines, timezone mismatches) plus an in-memory scheduler dry-run feasibility check.
+- Windowed **Study Analytics** (`GET /api/analytics/summary?weeks=4|6|8|12`): weekly activity buckets, course distribution, task-type breakdown, and overall active/longest study streaks across all completed sessions.
+
+### Focus Timer, Calendar Export, Onboarding & Light/Dark Theme
+- Countdown focus timer (`Start`, `Pause`, `Resume`, `Reset`) supporting both standalone countdowns and `PLANNED` sessions, background-tab timing handling, explicit completion confirmation (never auto-completes at zero), and completion note preservation.
+- RFC 5545 `.ics` calendar export (`GET /api/schedule/export.ics`) with UTC timestamps, `DTSTAMP`, CRLF line endings, 75-octet UTF-8 folding, escaped text & `CATEGORIES`, `APP_INSTANCE_ID`-scoped `UID`s, and `Content-Disposition` CORS exposure.
+- Live 5-step onboarding checklist (Dashboard + Settings reopen/dismiss controls) and accessible `ConfirmModal` dialogs (focus trap, `Escape` dismissal, async action lock, fallback focus restoration).
+- **Light Mode & Dark Mode** (`ThemeContext`, `ThemeToggle`, CSS custom properties): defaults first-time users to Light Mode, switches cleanly from Navbar, Login/Register pages, and Settings, adapts Google Sign-In styling (`outline` vs `filled_black`), persists via `localStorage` (`syllabuspilot_theme`) across reloads/logout/login without white flash, and honors `prefers-reduced-motion`.
+
+### Collaborative Study Rooms (Real-Time)
+- Private invite-only rooms using cryptographic 8-character invitation codes, optional expiration (`1–168` hours; UI presets `2h`, `6h`, `24h`, `72h`), and shared timer durations (`1–240` minutes, default `25`).
+- Ownership transfers automatically to the earliest remaining active member when the owner leaves (or closes the room if they were the last active member); former owners who rejoin return as `MEMBER`.
+- Live presence (`STUDYING`, `BREAK`, `AWAY` + WebSocket connection state), shared timer (`start`, `pause`, `resume`, `reset`, `complete`, `configure`), `StudyRoomRound` logging, and collaborative goals.
+
+---
+
+## 3. Technology Stack
+
+| Layer | Technologies & Versions |
+| --- | --- |
+| **Frontend** | React `^18.3.1`, React Router `^6.28.0`, Vite `^6.0.11`, `@react-oauth/google` `^0.12.1`, custom Light/Dark CSS variables (`global.css`), Node built-in `node:test` runner |
+| **Backend API** | Python `3.11+`, FastAPI `>=0.115.0,<1.0.0`, Uvicorn (`uvicorn[standard]>=0.34.0,<1.0.0` with WebSockets), Pydantic Settings `>=2.7.0,<3.0.0`, `tzdata>=2024.1` |
+| **Database & ORM** | SQLite (WAL mode + `PRAGMA foreign_keys = ON` + `BEGIN IMMEDIATE`), SQLAlchemy `>=2.0.36,<3.0.0` |
+| **Auth & Security** | `PyJWT>=2.10.0,<3.0.0`, `bcrypt>=4.2.0,<5.0.0`, `google-auth>=2.38.0,<3.0.0`, `email-validator>=2.2.0,<3.0.0` |
+| **PDF & Optional AI** | `pypdf>=5.0.0,<7.0.0` + `LocalSyllabusParser` (default), `google-genai>=1.0.0,<2.0.0` (`gemini-2.5-flash` optional), `python-multipart>=0.0.20,<1.0.0` |
+| **Deployment & Proxy** | Docker (`python:3.11-slim`, `node:20-alpine` -> `nginx:alpine`), Nginx reverse proxy with HTTP + WebSocket upgrade config |
+
+---
+
+## 4. System Architecture & API Overview
+
+### Frontend Routes (`frontend/src/App.jsx`)
+- Public: `/login`, `/register`
+- Protected: `/dashboard`, `/schedule`, `/courses`, `/courses/:courseId`, `/courses/:courseId/syllabus-import`, `/tasks`, `/analytics`, `/rooms`, `/rooms/:roomId`, `/settings`
+- Fallback: `/` and `*` redirect to `/dashboard`
+
+### Backend API Endpoints (`backend/app/main.py` & `backend/app/routers/`)
+Interactive OpenAPI documentation is served automatically in development at `/docs` (Swagger UI), `/redoc` (ReDoc), and `/openapi.json`:
+
+- **Health**: `GET /api/health`
+- **Auth & Users**: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/google`, `GET /api/auth/me`, `PATCH /api/users/me/preferences`
+- **Semesters & Courses**: `/api/semesters` (`GET`, `POST`, `PATCH /{semester_id}`, `DELETE /{semester_id}`), `/api/courses` (`GET`, `POST`, `GET /{course_id}`, `PATCH /{course_id}`, `DELETE /{course_id}`)
+- **Topics & Syllabus Import**: `/api/courses/{course_id}/topics` (`GET`, `POST`), `/api/topics/{topic_id}` (`PATCH`, `DELETE`), `/api/courses/{course_id}/syllabus/{parse,import,imports}`
+- **Tasks & Schedule**: `/api/tasks` (`GET`, `POST`, `PATCH /{task_id}`, `DELETE /{task_id}`), `POST /api/schedule/generate`, `GET /api/schedule/export.ics`, `GET /api/schedule`, `GET /api/schedule/today`, `/api/sessions/{session_id}` (`PATCH`, `DELETE`)
+- **Analytics**: `GET /api/analytics/workload-health`, `GET /api/analytics/summary`
+- **Study Rooms**: `/api/rooms` (`GET`, `POST`, `POST /join`, `GET /{room_id}`, `POST /{room_id}/ws-ticket`, `POST /{room_id}/leave`, `POST /{room_id}/close`, `PATCH /{room_id}/status`, `POST /{room_id}/timer`, `POST /{room_id}/goals`, `PATCH /{room_id}/goals/{goal_id}`, `DELETE /{room_id}/goals/{goal_id}`, `WS /api/rooms/{room_id}/ws`)
+
+### Request & WebSocket Architecture
 
 ```text
-SyllabusPilot/
-├── .env.docker.example
-├── .gitignore
-├── docker-compose.yml
-├── README.md
-├── backend/
-│   ├── .dockerignore
-│   ├── .env.example
-│   ├── Dockerfile
-│   ├── requirements.txt
-│   ├── app/
-│   │   ├── config.py
-│   │   ├── database.py
-│   │   ├── main.py
-│   │   ├── models/
-│   │   │   ├── academic_task.py
-│   │   │   ├── course.py
-│   │   │   ├── semester.py
-│   │   │   ├── study_session.py
-│   │   │   ├── syllabus_import.py
-│   │   │   ├── syllabus_parse_draft.py
-│   │   │   ├── syllabus_topic.py
-│   │   │   ├── types.py
-│   │   │   └── user.py
-│   │   ├── routers/
-│   │   │   ├── analytics.py
-│   │   │   ├── auth.py
-│   │   │   ├── courses.py
-│   │   │   ├── schedule.py
-│   │   │   ├── semesters.py
-│   │   │   ├── syllabus.py
-│   │   │   ├── tasks.py
-│   │   │   ├── topics.py
-│   │   │   └── users.py
-│   │   ├── schemas/
-│   │   ├── services/
-│   │   │   ├── analytics.py
-│   │   │   ├── extraction_validator.py
-│   │   │   ├── gemini_client.py
-│   │   │   ├── ics_exporter.py
-│   │   │   ├── ocr_provider.py
-│   │   │   ├── pdf_extractor.py
-│   │   │   ├── pdf_validator.py
-│   │   │   ├── scheduler.py
-│   │   │   ├── syllabus_errors.py
-│   │   │   ├── syllabus_import_service.py
-│   │   │   └── syllabus_prompts.py
-│   │   └── utils/
-│   └── tests/
-└── frontend/
-    ├── .dockerignore
-    ├── .env.example
-    ├── Dockerfile
-    ├── nginx.conf
-    ├── package.json
-    ├── vite.config.js
-    ├── src/
-    │   ├── api/
-    │   ├── components/
-    │   ├── context/
-    │   ├── pages/
-    │   ├── styles/
-    │   └── utils/
-    └── tests/
+React SPA (Authorization: Bearer JWT; ThemeContext via localStorage; no JWTs in URLs)
+   |
+   +--> HTTP / REST + .ics Export -----------------> Nginx /api/ (60s) ---------> FastAPI (--workers 1)
+   |                                                                                    |--> SchedulerEngine (deterministic)
+   |                                                                                    |--> SyllabusParser (local default | optional Gemini)
+   |                                                                                    |--> SQLite (WAL + FK + BEGIN IMMEDIATE)
+   +--> POST /api/rooms/{id}/ws-ticket (JWT header) <-- returns 30s single-use opaque --+
+   |                                                    ticket
+   +--> WS /api/rooms/{id}/ws?ticket=<opaque> ------> Nginx Upgrade (300s) --------> RoomConnectionManager
+                                                                                     (atomic ticket consume before accept())
 ```
 
 ---
 
-## Prerequisites
+## 5. Scheduling Engine Explanation
 
-- **Local Development:** Python `3.11+` and Node.js `18+` (or `20+`) with `npm`.
-- **Docker Deployment:** Docker Engine and Docker Compose v2 (`docker compose`).
-- **Optional Integrations:**
-  - Google Cloud OAuth 2.0 Web Client ID (for Google Sign-In).
-  - Google Gemini API key (for AI PDF syllabus parsing).
+The scheduler in `backend/app/services/scheduler.py` (`generate_schedule()`) is **100% deterministic**:
 
----
-
-## Environment Variables
-
-### Backend (`backend/.env` or Docker environment)
-
-| Variable | Default | Description |
-|---|---|---|
-| `APP_NAME` | `SyllabusPilot API` | FastAPI title and health check app name. |
-| `APP_INSTANCE_ID` | `syllabuspilot-local-default` | Deployment identifier used to generate stable UUIDv5 `.ics` event UIDs. **Set a unique, permanent value for every non-local deployment** and keep it unchanged across restarts. |
-| `DATABASE_URL` | `sqlite:///./syllabus_pilot.db` | SQLAlchemy database URL. Docker Compose sets `sqlite:////app/data/syllabus_pilot.db`. |
-| `FRONTEND_URL` | `http://localhost:5173` | Allowed CORS browser origin (`http://localhost:8080` under default Compose). |
-| `JWT_SECRET_KEY` | `dev-only-...` | HS256 signing secret. **Must be replaced with a strong random secret (`>= 32` chars) in production.** |
-| `JWT_ALGORITHM` | `HS256` | JWT signature algorithm. |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | JWT expiration duration in minutes (`1440` = 24 hours). |
-| `GOOGLE_CLIENT_ID` | `""` | Optional Google OAuth Web Client ID for `/api/auth/google`. |
-| `GEMINI_API_KEY` | `""` | Optional Gemini API key for `/api/courses/{id}/syllabus/parse`. |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model used for syllabus extraction. |
-| `GEMINI_TIMEOUT_SECONDS` | `45` | Timeout for Gemini API calls in seconds. |
-| `MAX_SYLLABUS_PDF_MB` | `10` | Maximum syllabus PDF upload size in megabytes. |
-| `SYLLABUS_DRAFT_TTL_MINUTES` | `120` | Expiration window for unimported parse drafts. |
-
-### Frontend (`frontend/.env` or Docker build args)
-
-| Variable | Behavior |
-|---|---|
-| `VITE_API_URL` | When **unset** (or `null`), defaults to `http://localhost:8000` for local Vite development. When set to **`""`** (empty string, used in Docker Nginx builds), sends relative `/api/...` requests to the Nginx reverse proxy. When set to an explicit URL, trailing slashes are trimmed automatically. |
-| `VITE_GOOGLE_CLIENT_ID` | Optional Google OAuth Web Client ID matching backend `GOOGLE_CLIENT_ID`. This is a **public** OAuth client identifier (not a private client secret). |
-
-> **Important (Docker Frontend Build-Time Embedding):** Vite embeds `VITE_GOOGLE_CLIENT_ID` and `VITE_API_URL` statically into the JavaScript bundle during `npm run build` (the Dockerfile builder stage). Simply restarting an existing `frontend` container will **not** pick up changes to either variable — you must rebuild the frontend image:
->
-> ```bash
-> docker compose --env-file .env.docker up -d --build frontend
-> ```
+1. **Timezone & DST Resolution**: `resolve_user_timezone()` normalizes aliases (`Asia/Calcutta` -> `Asia/Kolkata`) and builds a `ZoneInfo`. `resolve_local_time()` detects normal, ambiguous fall-back (`fold=0`/`1`), and nonexistent spring-forward times (binary-searching the exact post-gap UTC instant).
+2. **Preserved Session Accounting**:
+   - `COMPLETED` sessions reduce remaining task work (`remaining = max(0, estimated_minutes - completed_minutes)`), deduct overlap minutes from that local date's daily limit (`weekday_max_minutes` or `weekend_max_minutes`), and reserve their clock intervals.
+   - In-progress `PLANNED` sessions (`start < now_utc < end`) reserve clock intervals to prevent overlapping blocks.
+   - Finished past `PLANNED`, `MISSED`, and `SKIPPED` sessions do **not** consume future budgets, allowing unfinished work to be replanned automatically.
+3. **Priority Scoring (`_compute_priority_score`)**:
+   - `urgency`: `150.0` if due today (`days_left == 0`), `120.0` if overdue, otherwise `100.0 / (days_left + 1.0)`.
+   - `type_bonus`: `EXAM = 25.0`, `PROJECT = 18.0`, `ASSIGNMENT = 12.0`, `QUIZ = 8.0`, `READING = 4.0` (fallback `10.0`).
+   - `importance_bonus`: `weight_percent * 0.6`.
+   - `difficulty_bonus`: `effective_difficulty * 4.0` (`difficulty_override` if set, else `course_difficulty`).
+4. **Two-Pass Exam Prep Buffer**:
+   - **Pass 1** targets `preferred_target_utc = min(actual_deadline_utc, exam_local_midnight_utc)` for future `EXAM` tasks so preparation finishes before exam day when possible (ranked by `(-score, actual_deadline_utc, task_id)`).
+   - **Pass 2** relaxes that soft buffer only up to `actual_deadline_utc` when needed capacity remains (ranked by `(actual_deadline_utc, -score, task_id)`) and emits `BUFFER_RELAXED` warnings.
+5. **Conflict-Free Slots, Blocks & Bounded Interleaving**:
+   - Scans from `max(preferred_start_utc, ceil_to_15_min_utc(now_utc))` on `today` (or `preferred_start_utc` on future days), enforcing `break_minutes` gaps and minimum block sizes (`MIN_BLOCK_MINUTES = 15`).
+   - `_select_task_with_interleaving()` avoids back-to-back sessions from the same course on a day when another eligible course is within `INTERLEAVE_SCORE_TOLERANCE` (`15.0`), unless the top task is overdue or due within 24 hours of day end while the alternate is not.
+6. **Feasibility Diagnostics**: Unfilled work and past-due tasks emit `OVERLOAD`, `OVERDUE`, and `unscheduled_tasks` warnings.
 
 ---
 
-## Local Development Setup
+## 6. Syllabus PDF Import Architecture
 
-### 1. Windows PowerShell
+Syllabus extraction (`backend/app/routers/syllabus.py`, `backend/app/services/syllabus_import_service.py`) is strictly scoped to course topic extraction:
 
-**Backend Setup & Run (Terminal 1):**
+1. **Bounded Upload & Text Extraction**: `_read_upload_bounded()` enforces `MAX_SYLLABUS_PDF_MB` (`10 MB` default, `413 PDF_TOO_LARGE`). `validate_pdf_upload()` checks PDF headers and computes a SHA-256 digest. `extract_pdf_text()` extracts selectable text via `pypdf`; empty-text scanned PDFs invoke `OCRProvider` (`NoOpOCRProvider` returns `OCR_REQUIRED`).
+2. **Parser Selection (`get_syllabus_parser`)**:
+   - **`SYLLABUS_PARSER_MODE=local` (default)**: Routes text to `LocalSyllabusParser` (`backend/app/services/local_syllabus_parser.py`), detecting units/modules, chapters/sections, week markers, decimal/numbered headings, bullets, comma-separated subtopics, and page markers locally with zero external API calls.
+   - **`SYLLABUS_PARSER_MODE=gemini` (optional)**: Routes text to `GeminiSyllabusClient` (`google-genai`, default `gemini-2.5-flash`) using `GEMINI_API_KEY`.
+   - Both paths share `validate_and_normalize_extraction()`.
+3. **Review Draft (`SyllabusParseDraft`)**: Persists extracted topics temporarily server-side with `PENDING` status and expiration (`SYLLABUS_DRAFT_TTL_MINUTES = 120`) plus duplicate warnings when a matching SHA-256 PDF was previously imported.
+4. **Human Review & Atomic Idempotent Import**: Students edit, add, delete, or reorder topics in `SyllabusImportPage.jsx`. Saving runs inside `immediate_transaction(db)`, validates draft ownership and expiry, replays cached results idempotently for matching `(user_id, course_id, client_request_id)` + `request_fingerprint_sha256` (`409` on payload mismatch), performs `REPLACE` or `APPEND`, and records a `SyllabusImport` audit row.
 
+> **Important distinction**: Syllabus PDF import populates `SyllabusTopic` curriculum items only; students create graded `AcademicTask` assignments and exam dates explicitly.
+
+---
+
+## 7. Collaborative Study Rooms Architecture
+
+Phase 6 implements privacy-preserving collaborative rooms (`backend/app/services/room_service.py`, `backend/app/services/room_ws_manager.py`, `backend/app/routers/rooms.py`):
+
+- **Invitation Codes & Read-Only Expiry**: Creating a room generates an 8-character code via `secrets.choice` from `_INVITE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"` (32 unambiguous characters), verified unique against existing rooms. Expired or `CLOSED` rooms hide `invite_code` in API responses, reject joins with `410 Gone`, and reject mutations with `409 Conflict`.
+- **Ownership & Departure**: Active members can control the timer (`start`, `pause`, `resume`, `reset`, `complete`, `configure`), update status (`STUDYING`, `BREAK`, `AWAY`), and create/toggle goals. Deleting a goal requires being the goal creator or room `OWNER`. When the owner leaves, ownership transfers to the earliest remaining active member (or closes the room if they were last). Rejoining former owners return as `MEMBER`.
+- **Concurrency & Round Logging**: Mutations lock writes via SQLite `immediate_transaction`. `complete` creates exactly one `StudyRoomRound` recording actual clamped `elapsed_seconds`; `reset` never creates a round.
+- **WebSocket Tickets, Multi-Tab Presence & Close Codes**:
+  - `POST /api/rooms/{room_id}/ws-ticket` issues a 30-second single-use opaque token (`secrets.token_urlsafe(32)`) bound to `(user_id, room_id)`, consumed atomically before `websocket.accept()`. Invalid/unauthorized handshakes fail with `WebSocketException(code=1008)`.
+  - `RoomConnectionManager` tracks per-user tab sockets; additional tabs emit no duplicate online transition, and closing the final tab waits `disconnect_grace_seconds = 5.0` before marking the member offline.
+  - Heartbeats run DB expiry/revocation checks in `run_in_threadpool` (never blocking the event loop) with `heartbeat_timeout_seconds = 70.0`. Post-accept close codes are `4400` (heartbeat timeout), `4403` (membership revoked), and `4410` (closed/expired).
+- **Client Sync (`studyRoomState.js`, `sharedRoomTimer.js`)**: Both REST and WebSocket snapshots pass through `reconcileRoomState()` (`state_version` monotonic guard), and `RoomTimerCard` renders live countdowns via `performance.now()` anchored to server UTC timestamps without auto-completing at `00:00`.
+
+---
+
+## 8. Database Design Overview
+
+SQLite is configured with `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`, `PRAGMA journal_mode = WAL`, additive startup column migrations (`init_db()`), explicit `BEGIN IMMEDIATE` transactions (`immediate_transaction`), and UTC-enforcing `UTCDateTime` columns.
+
+| Model (`backend/app/models/`) | Table | Key Relationships & Integrity |
+| --- | --- | --- |
+| `User` | `users` | Account credentials/auth provider (`local`/`google`/`both`), timezone & schedule defaults |
+| `Semester` | `semesters` | `user_id -> users.id` (`CASCADE`), unique `(id, user_id)`, partial unique index for one active semester per user |
+| `Course` | `courses` | `user_id -> users.id`, composite FK `(semester_id, user_id) -> semesters.(id, user_id)` (`CASCADE`) |
+| `SyllabusTopic` | `syllabus_topics` | Composite FK `(course_id, user_id) -> courses` (`CASCADE`), `import_id -> syllabus_imports.id` (`SET NULL`) |
+| `SyllabusParseDraft` | `syllabus_parse_drafts` | Composite FK `(course_id, user_id) -> courses` (`CASCADE`), unique `(id, user_id)`, TTL expiration |
+| `SyllabusImport` | `syllabus_imports` | Composite FK `(course_id, user_id) -> courses` (`CASCADE`), `parse_id -> syllabus_parse_drafts.id` (`SET NULL`), unique `(user_id, course_id, client_request_id)` |
+| `AcademicTask` | `academic_tasks` | Composite FK `(course_id, user_id) -> courses` (`CASCADE`), `topic_id -> syllabus_topics.id` (`SET NULL`) |
+| `StudySession` | `study_sessions` | Composite FK `(course_id, user_id) -> courses` (`CASCADE`), `task_id -> academic_tasks.id` (`SET NULL`), `user_id -> users.id` |
+| `StudyRoom` | `study_rooms` | `owner_id -> users.id` (`CASCADE`), `timer_updated_by_id -> users.id` (`SET NULL`), unique `invite_code`, timer & `state_version` |
+| `StudyRoomMember` | `study_room_members` | `room_id -> study_rooms.id` (`CASCADE`), `user_id -> users.id` (`CASCADE`), unique `(room_id, user_id)`, `role`, `study_status`, `is_connected`, `left_at` |
+| `StudyRoomGoal` | `study_room_goals` | `room_id -> study_rooms.id` (`CASCADE`), `created_by_user_id` & `completed_by_user_id -> users.id` (`SET NULL`) |
+| `StudyRoomRound` | `study_room_rounds` | `room_id -> study_rooms.id` (`CASCADE`), `logged_by_user_id -> users.id` (`SET NULL`), `planned_duration_minutes`, `elapsed_seconds` |
+
+---
+
+## 9. Project Folder Structure
+
+```text
+SyllabusPilot/
+├── .env.docker.example            # Template environment file for Docker Compose deployments
+├── docker-compose.yml             # Multi-container backend + frontend Nginx + persistent volume stack
+├── README.md
+├── backend/
+│   ├── .dockerignore
+│   ├── .env.example               # Local backend env template (defaults to SYLLABUS_PARSER_MODE=local)
+│   ├── Dockerfile                 # Non-root Python 3.11-slim Uvicorn (--workers 1) container
+│   ├── requirements.txt
+│   ├── app/
+│   │   ├── config.py              # Pydantic Settings & env validation
+│   │   ├── database.py            # SQLite engine, PRAGMAs, WAL, immediate_transaction, startup migrations
+│   │   ├── main.py                # FastAPI app, lifespan cleanup, CORS, /api/health, router registration
+│   │   ├── models/                # 12 SQLAlchemy models + UTCDateTime custom column type
+│   │   ├── routers/               # auth, users, semesters, courses, topics, syllabus, tasks, schedule, analytics, rooms
+│   │   ├── schemas/               # Pydantic request/response schemas (auth, academic, analytics, schedule, syllabus, room)
+│   │   ├── services/              # scheduler, analytics, local_syllabus_parser, gemini_client, ics_exporter, room_service, room_ws_manager, etc.
+│   │   └── utils/                 # security.py (bcrypt, JWT, Google OAuth verification)
+│   └── tests/                     # 14 pytest modules + benchmark_scheduler.py
+└── frontend/
+    ├── .dockerignore
+    ├── .env.example               # Local frontend env template
+    ├── Dockerfile                 # Multi-stage Node 20 build -> Nginx runtime
+    ├── index.html                 # Root HTML with synchronous pre-paint Light/Dark theme script
+    ├── nginx.conf                 # SPA fallback + /api/ HTTP & /api/rooms/{id}/ws WebSocket proxy
+    ├── package.json
+    ├── vite.config.js
+    ├── src/
+    │   ├── App.jsx                # Route definitions wrapped in ThemeProvider & AuthProvider
+    │   ├── main.jsx
+    │   ├── api/                   # client.js, analytics.js, rooms.js, schedule.js (+ scheduleExport.test.js), syllabus.js
+    │   ├── components/            # Navbar, ThemeToggle, GoogleAuthButton, ConfirmModal, FocusTimerCard, WorkloadHealthCard, Study Room cards, etc.
+    │   ├── context/               # AuthContext.jsx, ThemeContext.jsx
+    │   ├── pages/                 # Login, Register, Dashboard, Schedule, Courses, CourseDetail, SyllabusImport, Tasks, Analytics, StudyRooms, StudyRoomDetail, Settings
+    │   ├── styles/                # global.css (Light & Dark CSS tokens + responsive layout)
+    │   └── utils/                 # datetime, focusTimer, googleAuthLayout, modalFocus, onboarding, roomWebSocket, sharedRoomTimer, studyRoomState, syllabusImportState, theme
+    └── tests/                     # 20 node:test files covering helpers, APIs, state reducers, theme, & source integrations
+```
+
+---
+
+## 10. Prerequisites & Local Development Setup
+
+### Prerequisites
+- Python **3.11+**
+- Node.js **20+** and npm
+- **No external API keys required for core usage** (local PDF syllabus parsing, deterministic scheduling, focus timers, analytics, and study rooms all work out of the box).
+- Optional: Gemini API key (only if switching `SYLLABUS_PARSER_MODE=gemini`) and Google OAuth Web Client ID (only if enabling Google Sign-In).
+
+### Backend Setup
+
+**Windows (PowerShell):**
 ```powershell
 cd backend
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
-# Edit backend\.env to customize JWT_SECRET_KEY, APP_INSTANCE_ID, GOOGLE_CLIENT_ID, or GEMINI_API_KEY
-python -m uvicorn app.main:app --reload --port 8000
+.\venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-**Frontend Setup & Run (Terminal 2):**
-
-```powershell
-cd frontend
-npm.cmd install
-Copy-Item .env.example .env
-# Edit frontend\.env if you want to set VITE_GOOGLE_CLIENT_ID
-npm.cmd run dev
-```
-
-Open `http://localhost:5173` (backend health endpoint: `http://localhost:8000/api/health`).
-
-### 2. Linux / macOS
-
-**Backend Setup & Run (Terminal 1):**
-
+**macOS / Linux (bash/zsh):**
 ```bash
 cd backend
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-# Edit backend/.env as needed
-python -m uvicorn app.main:app --reload --port 8000
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-**Frontend Setup & Run (Terminal 2):**
+- Health check: `http://127.0.0.1:8000/api/health`
+- Interactive API docs: `http://127.0.0.1:8000/docs` (Swagger UI) and `http://127.0.0.1:8000/redoc`
 
-```bash
+### Frontend Setup
+
+Open a second terminal while the backend is running:
+
+**Windows (PowerShell):**
+```powershell
 cd frontend
 npm install
-cp .env.example .env
-# Edit frontend/.env as needed
+Copy-Item .env.example .env
 npm run dev
 ```
 
+*(macOS / Linux: replace `Copy-Item .env.example .env` with `cp .env.example .env`.)*
+
+Open `http://localhost:5173`.
+
 ---
 
-## Running Tests & Production Build
+## 11. Environment Variable Configuration
 
-### Backend Tests (`pytest`)
+### Backend (`backend/.env` — see `backend/.env.example`)
 
-From `backend/` with the virtual environment active (or referencing `venv` directly):
+| Variable | Default / Status | Purpose |
+| --- | --- | --- |
+| `APP_NAME` | `SyllabusPilot API` | FastAPI application title |
+| `APP_INSTANCE_ID` | `syllabuspilot-local-default` | `.ics` UID namespace seed. **Local dev only** — set a unique, stable value per production deployment |
+| `DATABASE_URL` | `sqlite:///./syllabus_pilot.db` | SQLAlchemy DB URL |
+| `FRONTEND_URL` | `http://localhost:5173` | Allowed CORS origin |
+| `JWT_SECRET_KEY` | *(insecure local dev default)* | HS256 signing key. **The development default is insecure — deployments must configure a strong, unique secret** |
+| `JWT_ALGORITHM` | `HS256` | JWT signing algorithm |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | Token expiration in minutes |
+| `GOOGLE_CLIENT_ID` | `""` | Optional Google OAuth Web Client ID checked against ID tokens |
+| `SYLLABUS_PARSER_MODE` | `local` | PDF topic parser selection: `local` (default, deterministic, no API key needed) or `gemini` (optional AI parser) |
+| `GEMINI_API_KEY` | `""` | **Only required when `SYLLABUS_PARSER_MODE=gemini`**; unused in default `local` mode |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model ID (when `SYLLABUS_PARSER_MODE=gemini`) |
+| `GEMINI_TIMEOUT_SECONDS` | `45` | Timeout for Gemini API requests |
+| `MAX_SYLLABUS_PDF_MB` | `10` | Max syllabus PDF upload size (MB) |
+| `SYLLABUS_DRAFT_TTL_MINUTES` | `120` | Unconsumed parse draft TTL (minutes) |
+
+### Frontend (`frontend/.env` — see `frontend/.env.example`) & Docker (`.env.docker.example`)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `VITE_API_URL` | `http://localhost:8000` (local) / `""` (Docker) | API base URL (`""` uses same-origin Nginx `/api/...` proxying) |
+| `VITE_GOOGLE_CLIENT_ID` | `""` | Optional public Google OAuth Web Client ID compiled into the Vite bundle |
+| `FRONTEND_PORT` *(Docker only)* | `8080` | Host port mapped to container port `80` in `docker-compose.yml` |
+
+> **Secret hygiene note**: `.gitignore` excludes `.env`, `.env.*` (including `.env.docker`), `*.env.local`, `backend/.env`, and `frontend/.env`, while keeping `.env.example`, `.env.docker.example`, and nested example templates (`backend/.env.example`, `frontend/.env.example`, `.env.*.example`) trackable. Never store real secrets in committed `.example` templates.
+
+---
+
+## 12. Docker Deployment & Persistence
+
+- **`backend` (`backend/Dockerfile`)**: `python:3.11-slim`, non-root `appuser` (`UID 10001`), persistent volume `syllabuspilot_data` at `/app/data` (`chmod 750`, `/app/data/syllabus_pilot.db`), single Uvicorn worker (`--workers 1`), `/api/health` healthcheck. Because `backend/.dockerignore` excludes `.env` files and `docker-compose.yml` does not pass `SYLLABUS_PARSER_MODE`, the containerized backend runs in **default `local` PDF parser mode** (requiring no `GEMINI_API_KEY`).
+- **`frontend` (`frontend/Dockerfile`, `frontend/nginx.conf`)**: multi-stage `node:20-alpine` build -> `nginx:alpine`, `client_max_body_size 15m;`, proxies `/api/` (`60s` timeout) and `~ ^/api/rooms/[0-9]+/ws$` (`HTTP/1.1`, `Upgrade`, `Connection "upgrade"`, `300s` timeout), serves SPA `try_files`.
 
 ```powershell
-# Windows PowerShell
-cd backend
+# Start with a gitignored `.env` (copied from `.env.docker.example`)
+docker compose --env-file .env up -d --build
+```
+
+Open `http://localhost:8080`.
+
+> **Vite build arguments**: `VITE_API_URL` and `VITE_GOOGLE_CLIENT_ID` are embedded during the Vite production build (`frontend/Dockerfile`). Updating either requires rebuilding the frontend image (`docker compose --env-file .env up -d --build frontend`); restarting the container alone will not change them. `VITE_GOOGLE_CLIENT_ID` is a public OAuth client ID, not a private secret.
+
+### Safe SQLite WAL Backup (Docker)
+
+```powershell
+docker compose exec backend python -c "import sqlite3; src=sqlite3.connect('/app/data/syllabus_pilot.db'); dst=sqlite3.connect('/app/data/backup.db'); src.backup(dst); dst.close(); src.close()"
+docker compose cp backend:/app/data/backup.db ./syllabus_pilot_backup.db
+```
+
+### Earlier Docker Compose Verification Snapshot (2026-12-18)
+Verified on Docker `29.10.2` / Compose `v5.8.1` prior to Stage 7 (`LocalSyllabusParser`) and Light/Dark Mode updates:
+- `syllabuspilot-backend-1` (`uid=10001(appuser)`, internal `8000/tcp`) and `syllabuspilot-frontend-1` (`0.0.0.0:8080->80/tcp`) started `healthy`; `GET http://localhost:8080/api/health` returned `200` (`sqlite_foreign_keys: true`, `sqlite_journal_mode: wal`).
+- Two isolated browser sessions verified WebSocket upgrades (`ws://localhost:8080/api/rooms/{id}/ws?ticket=<opaque-ticket>`), `ping`/`pong` heartbeats, live presence, shared timer controls, group goals, room closure with WS close `4410`, and SQLite volume persistence across `docker compose restart` and `docker compose down` + `up -d`.
+
+---
+
+## 13. Testing & Verification
+
+### Backend (`backend/`)
+
+```powershell
 .\venv\Scripts\python.exe -m pytest
 ```
 
-```bash
-# Linux / macOS
-cd backend
-./venv/bin/python -m pytest
-```
+*(macOS / Linux with venv activated: `pytest`.)*
 
-### Frontend Tests & Production Build
+Verified result: **136 passed, 0 failed, 0 skipped** (`1` Starlette `httpx` deprecation warning) across **14 test modules** (`test_academics`, `test_analytics_api`, `test_analytics_service`, `test_auth`, `test_health`, `test_ics_export`, `test_local_syllabus_parser`, `test_rooms_api`, `test_rooms_ws`, `test_scheduler`, `test_syllabus_api`, `test_syllabus_migration`, `test_syllabus_parser`, `test_task_coverage`).
 
-From `frontend/`:
+### Frontend (`frontend/`)
 
 ```powershell
-# Windows PowerShell
-cd frontend
 npm.cmd test
 npm.cmd run build
 ```
 
-```bash
-# Linux / macOS
-cd frontend
-npm test
-npm run build
-```
+*(macOS / Linux: `npm test` and `npm run build`.)*
+
+Verified results:
+- `npm.cmd test` (`node --test tests/*.test.js src/api/*.test.js`): **92 passed, 0 failed, 0 skipped** across `20` files in `frontend/tests/` and `1` file in `frontend/src/api/`.
+- `npm.cmd run build` (`vite build`): **succeeded** (**79 modules transformed**).
+- Live browser checks: Verified on desktop (`1280x800`) and mobile (`375x812`) for Light Mode & Dark Mode across all pages/modals, theme persistence across reload/logout/login, local syllabus PDF parsing/review/import, and two-user collaborative study rooms.
 
 ---
 
-## Docker Setup & Deployment
+## 14. Security & Privacy Considerations
 
-The included [docker-compose.yml](file:///c:/Users/srihi/OneDrive/Desktop/SyllabusPilot/docker-compose.yml) builds two containers:
-
-- `backend`: `python:3.11-slim`, runs as non-root `appuser` (`UID/GID 10001`), runs `--workers 1`, stores SQLite inside `/app/data`, exposes port `8000` only on the internal Docker network, and reports health via `/api/health`.
-- `frontend`: multi-stage `node:20-alpine` build served by `nginx:alpine`, proxies `/api/` to `http://backend:8000` (with `client_max_body_size 15m;`), handles React Router SPA fallbacks (`try_files`), and waits for backend health.
-
-### Start with Docker Compose
-
-1. Create a Docker environment file from `.env.docker.example` and replace `JWT_SECRET_KEY` and `APP_INSTANCE_ID`:
-
-```bash
-cp .env.docker.example .env.docker
-```
-
-Generate a strong JWT secret with Python if needed:
-
-```bash
-python3 -c "import secrets; print(secrets.token_urlsafe(48))"
-```
-
-2. Build and start the stack:
-
-```bash
-docker compose --env-file .env.docker up -d --build
-```
-
-3. Verify services and health:
-
-```bash
-docker compose --env-file .env.docker ps
-```
-
-Open `http://localhost:8080` (or your configured `FRONTEND_PORT`) in your browser. Health check endpoint through the Nginx proxy: `http://localhost:8080/api/health`.
-
-If you later update `VITE_GOOGLE_CLIENT_ID` or `VITE_API_URL`, rebuild the `frontend` Docker image rather than just restarting the container so Vite embeds the updated build-time values:
-
-```bash
-docker compose --env-file .env.docker up -d --build frontend
-```
+- **Password & Token Hygiene**: Passwords are hashed with `bcrypt`. JWTs (`HS256`) are signed using `JWT_SECRET_KEY` (deployments must replace the development default) and transmitted strictly via `Authorization: Bearer` headers—never in REST, `.ics` export, or WebSocket URLs.
+- **Short-Lived Single-Use WebSocket Tickets**: Study Room WebSockets authenticate via a `30s` single-use opaque ticket (`secrets.token_urlsafe(32)`) bound to `(user_id, room_id)` and consumed atomically before `websocket.accept()`.
+- **Database Ownership Isolation**: Composite `(id, user_id)` foreign keys and `PRAGMA foreign_keys = ON` enforce tenant isolation at the database level across semesters, courses, topics, drafts, imports, tasks, and sessions.
+- **Study Room Privacy**: Rooms are private and invite-only (no public room directory), expose only room membership/status/shared timer/goals (never personal courses, tasks, or grades), and omit `invite_code` once closed or expired.
+- **Local-First PDF Processing**: In default `SYLLABUS_PARSER_MODE=local`, uploaded PDF text is processed locally on your server and never transmitted to external AI APIs; uploads are bounded by `MAX_SYLLABUS_PDF_MB` (`10 MB`) and Nginx `client_max_body_size 15m;`.
+- **Credential & Database Exclusion**: `.gitignore` excludes `.env`, `.env.*` (including `.env.docker`), `*.env.local`, `backend/.env`, `frontend/.env`, and SQLite `*.db` / WAL sidecars, while keeping `.env.example`, `.env.docker.example`, and nested example templates trackable. Never commit populated secrets or production SQLite files.
 
 ---
 
-## SQLite Persistence, Safe Backups & Restore (WAL Mode)
+## 15. Screenshots / Demo
 
-Because SQLite runs with `PRAGMA journal_mode = WAL;`, recent committed writes may reside in `syllabus_pilot.db-wal` and `syllabus_pilot.db-shm` alongside `syllabus_pilot.db`. **Never copy only `syllabus_pilot.db` with `cp` while the backend is running**, as doing so can miss uncheckpointed WAL data or produce an inconsistent backup.
-
-### Option A: Safe Online Backup (While Running)
-
-Use Python's built-in `sqlite3.Connection.backup()` inside the running `backend` container to create a consistent point-in-time snapshot cleanly across active WAL transactions:
-
-```bash
-docker compose exec backend python -c "import sqlite3; src = sqlite3.connect('/app/data/syllabus_pilot.db'); dst = sqlite3.connect('/app/data/syllabus_pilot.backup.db'); src.backup(dst); dst.close(); src.close()"
-docker compose cp backend:/app/data/syllabus_pilot.backup.db ./syllabus_pilot.backup.db
-docker compose exec backend rm -f /app/data/syllabus_pilot.backup.db
-```
-
-### Option B: Safe Offline Backup (Cold Copy)
-
-Stop the `backend` container cleanly so SQLite closes and checkpoints the database, then archive the `/app/data` volume:
-
-```bash
-docker compose stop backend
-docker run --rm -v syllabuspilot_syllabuspilot_data:/data -v "$(pwd):/backup" alpine tar czf /backup/syllabuspilot-data.tar.gz -C /data .
-docker compose start backend
-```
-
-*(Note: verify your exact Compose volume name via `docker volume ls`.)*
-
-### Safe Restore
-
-1. Stop the backend so no connections hold locks or replay stale WAL sidecars:
-   ```bash
-   docker compose stop backend
-   ```
-2. Replace `/app/data/syllabus_pilot.db` with your verified backup **and remove any old `.db-wal` / `.db-shm` files**, ensuring ownership remains `10001:10001` (`appuser:appgroup`):
-   ```bash
-   docker compose run --rm --user 0 --entrypoint sh backend -c "rm -f /app/data/syllabus_pilot.db-wal /app/data/syllabus_pilot.db-shm && chown 10001:10001 /app/data/syllabus_pilot.db && chmod 640 /app/data/syllabus_pilot.db"
-   ```
-   *(First copy your backup file into the volume before fixing permissions, or extract your `tar.gz` archive into the stopped volume.)*
-3. Start the backend again:
-   ```bash
-   docker compose up -d backend
-   ```
+Portfolio screenshots are planned for **`docs/screenshots/`** once captured and committed cleanly (e.g., Desktop Light/Dark views for Dashboard & Onboarding, Study Schedule & Focus Timer, Local PDF Syllabus Review, Study Analytics, Collaborative Study Room, plus a `375px` mobile view). Image links are intentionally omitted here until real assets exist in the repository.
 
 ---
 
-## Operational Notes & Scope Boundaries
+## 16. Known Limitations & Future Improvements
 
-- **Single Uvicorn Worker (`--workers 1`):** SQLite uses file-level locking; keep Uvicorn at `--workers 1` when using SQLite. Moving to PostgreSQL is recommended if horizontal multi-worker scaling is needed later.
-- **HTTPS / TLS in Production:** Put a TLS-terminating reverse proxy (e.g., Caddy, Traefik, Nginx, or a cloud load balancer) in front of the `frontend` container for HTTPS in public deployments, and set `FRONTEND_URL` to your `https://` origin.
-- **No Built-In OCR Engine Yet:** Scanned image-only PDFs are intentionally rejected with `OCR_REQUIRED` via the `NoOpOCRProvider` abstraction; only text-based PDFs are extracted currently.
-- **Manual Assignment/Exam Deadlines:** AI syllabus extraction focuses on course topic structure; graded deadlines and estimated study durations are added via the course task form.
-- **Onboarding Schedule Evidence:** The Getting Started checklist checks upcoming `PLANNED` sessions/minutes rather than historical completed minutes alone; until the backend records a per-semester `last_schedule_generated_at` timestamp, completing or skipping every `PLANNED` session leaves Step 5 unconfirmed.
+### Current Limitations
+- **Single-worker constraint (`--workers 1`)**: SQLite write locking and in-memory `RoomConnectionManager` / WebSocket tickets require a single backend worker process; horizontal multi-worker scaling requires externalizing state.
+- **No built-in OCR engine**: `NoOpOCRProvider` rejects image-only scanned PDFs with `OCR_REQUIRED` until a custom `OCRProvider` is integrated; complex multi-column PDFs may still require edits in the review screen.
+- **Manual assignment & exam deadlines**: Syllabus parsing extracts `SyllabusTopic` curriculum items only; students enter deliverables (`AcademicTask`) and exam dates explicitly.
+- **Docker Compose parser mode passthrough**: `docker-compose.yml` does not currently forward `SYLLABUS_PARSER_MODE`, so Docker deployments use the default `local` parser unless `docker-compose.yml` is extended.
+- **Lazy room expiration enforcement**: Expired rooms lock out joins (`410`) and mutations (`409`) during REST requests and WebSocket heartbeats rather than via a scheduled background sweep; UI expiration presets start at `2 hours` (API supports `1–168`).
+- **Onboarding Step 5 heuristic**: Infers schedule generation from existing upcoming `PLANNED` sessions/minutes rather than a dedicated schedule-generation timestamp column.
+- **Frontend unit test environment**: `node --test` tests pure helpers, API modules, mocked WebSockets, and source-integration checks rather than jsdom component mounts; full DOM/visual behavior is verified via live browser testing.
+
+### Future Improvements *(Not Yet Implemented)*
+- **OCR provider plugin** (e.g., Tesseract or Vision OCR behind `OCRProvider`) for scanned PDF syllabi.
+- **Multi-worker / distributed backend support** (PostgreSQL + Redis pub/sub for WebSocket tickets and broadcasts).
+- **AI-assisted assignment/exam date extraction** surfaced in the syllabus review draft.
+- **Forwarding `SYLLABUS_PARSER_MODE` in `docker-compose.yml` / `.env.docker.example`** for optional containerized Gemini mode.
+- **Automated browser & CI workflows** (e.g., Testing Library / Playwright + GitHub Actions CI checks).
+- **Committed screenshots under `docs/screenshots/`**.

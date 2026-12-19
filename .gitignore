@@ -13,9 +13,14 @@ frontend/.vite/
 
 # Environment variables & secrets
 .env
+.env.*
 *.env.local
+.env.docker
 backend/.env
 frontend/.env
+!.env.example
+!.env.docker.example
+!.env.*.example
 
 # SQLite databases & WAL sidecar files
 *.db
