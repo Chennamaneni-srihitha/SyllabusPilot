@@ -27,6 +27,8 @@ export function listSyllabusImports(courseId, options = {}) {
 const CODE_HINTS = {
   OCR_REQUIRED:
     "This PDF appears to be scanned or image-only. Automatic OCR is not enabled yet—please upload a text-based PDF or add syllabus topics manually on the course page.",
+  NO_TOPICS_EXTRACTED:
+    "No structured syllabus headings or topic items could be detected in this PDF (for example, it may only contain grading or policy pages). Upload a syllabus outline or add topics manually on the course page.",
   PDF_ENCRYPTED:
     "This PDF is password-protected or encrypted. Export an unlocked PDF and try again.",
   PDF_CORRUPTED:
@@ -36,11 +38,11 @@ const CODE_HINTS = {
   PDF_TOO_MANY_PAGES:
     "This PDF exceeds the 60-page limit. Trim extra pages or split the syllabus before uploading.",
   AI_UNAVAILABLE:
-    "AI syllabus parsing is currently unavailable on the server. You can still add topics manually on the course page.",
+    "Optional Gemini syllabus parsing is currently unavailable or not configured on this server. Use local parsing mode or add syllabus topics manually on the course page.",
   AI_RATE_LIMITED:
-    "Too many AI requests right now. Wait a moment and try parsing again.",
+    "Too many Gemini requests right now. Wait a moment and try parsing again.",
   AI_TIMEOUT:
-    "Gemini took too long to respond. Retry parsing or check your PDF size.",
+    "Gemini took too long to respond while in Gemini mode. Retry parsing, check your PDF size, or switch to local mode.",
   PARSE_DRAFT_EXPIRED:
     "This review draft expired before importing. Re-upload the PDF to create a fresh draft.",
   PARSE_DRAFT_ALREADY_CONSUMED:

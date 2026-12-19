@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   ApiError,
   apiRequest,
@@ -282,4 +285,51 @@ test("apiRequest preserves existing auth 401 handling, validation arrays, and 20
     setUnauthorizedHandler(null);
     restore();
   }
+});
+
+test("describeSyllabusApiError formats OCR_REQUIRED, NO_TOPICS_EXTRACTED, and optional AI_UNAVAILABLE clearly", () => {
+  const ocr = describeSyllabusApiError(
+    new ApiError("Scanned PDF detected.", { status: 422, code: "OCR_REQUIRED" }),
+    "Fallback"
+  );
+  assert.equal(ocr.code, "OCR_REQUIRED");
+  assert.equal(ocr.isOcrRequired, true);
+  assert.match(ocr.guidance, /text-based PDF/i);
+
+  const noTopics = describeSyllabusApiError(
+    new ApiError("No structured syllabus topics could be extracted from this PDF.", {
+      status: 422,
+      code: "NO_TOPICS_EXTRACTED",
+    }),
+    "Fallback"
+  );
+  assert.equal(noTopics.code, "NO_TOPICS_EXTRACTED");
+  assert.equal(noTopics.isOcrRequired, false);
+  assert.match(noTopics.guidance, /No structured syllabus headings/i);
+
+  const aiUnavailable = describeSyllabusApiError(
+    new ApiError("Gemini syllabus parsing is not configured on this server.", {
+      status: 503,
+      code: "AI_UNAVAILABLE",
+    }),
+    "Fallback"
+  );
+  assert.equal(aiUnavailable.code, "AI_UNAVAILABLE");
+  assert.equal(aiUnavailable.isOcrRequired, false);
+  assert.match(aiUnavailable.guidance, /Optional Gemini syllabus parsing/i);
+  assert.match(aiUnavailable.guidance, /local parsing mode/i);
+});
+
+test("SyllabusUploadCard explains local PDF parsing without an API key and review before save", () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const uploadCardPath = path.resolve(
+    testDir,
+    "../src/components/SyllabusUploadCard.jsx"
+  );
+  const source = fs.readFileSync(uploadCardPath, "utf8");
+
+  assert.match(source, /without requiring an API key/i);
+  assert.match(source, /review, edit, rename, add, or remove\s+topics/i);
+  assert.match(source, /detecting units, chapters, and topics/i);
+  assert.doesNotMatch(source, /\bGemini\b/);
 });

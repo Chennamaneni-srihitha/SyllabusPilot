@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import re
+from typing import Protocol
 
 from sqlalchemy.orm import Session
 
@@ -13,17 +14,48 @@ from app.models.syllabus_parse_draft import SyllabusParseDraft
 from app.models.syllabus_topic import SyllabusTopic
 from app.schemas.academic import TopicOut
 from app.schemas.syllabus import (
+    ExtractedSyllabusPayload,
     SyllabusImportAuditOut,
     SyllabusImportRequest,
     SyllabusImportResponse,
     SyllabusParseResponse,
 )
 from app.services.extraction_validator import validate_and_normalize_extraction
-from app.services.gemini_client import GeminiSyllabusClient
+from app.services.local_syllabus_parser import LocalSyllabusParser
 from app.services.ocr_provider import OCRProvider
 from app.services.pdf_extractor import extract_pdf_text
 from app.services.pdf_validator import validate_pdf_upload
 from app.services.syllabus_errors import SyllabusError
+
+
+class SyllabusParser(Protocol):
+    """Protocol implemented by syllabus structure parsers (local or Gemini)."""
+
+    def extract_structure(
+        self,
+        *,
+        course_code: str,
+        course_title: str,
+        page_count: int,
+        extracted_text: str,
+    ) -> ExtractedSyllabusPayload:
+        """Extract course structure from normalized PDF text."""
+
+
+def _resolve_parser_label(parser: SyllabusParser) -> str:
+    if isinstance(parser, LocalSyllabusParser):
+        return "local"
+    explicit = getattr(parser, "parser_name", None)
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    return "gemini"
+
+
+def _combine_extraction_method(base_method: str, parser_label: str) -> str:
+    combined = f"{base_method}+{parser_label}"
+    if len(combined) <= 32:
+        return combined
+    return base_method
 
 
 def _normalize_topic_key(
@@ -107,14 +139,15 @@ def parse_syllabus_pdf_to_draft(
     filename: str | None,
     content: bytes,
     content_type: str | None,
-    gemini_client: GeminiSyllabusClient,
+    syllabus_parser: SyllabusParser | None = None,
     ocr_provider: OCRProvider | None = None,
     now: datetime | None = None,
 ) -> SyllabusParseResponse:
-    """Validate, extract, analyze with Gemini, and persist a temporary SyllabusParseDraft."""
+    """Validate, extract text, parse structure locally or via Gemini, and persist a temporary draft."""
     course = _get_owned_course_or_404(db, user_id, course_id)
+    active_parser = syllabus_parser or LocalSyllabusParser()
 
-    # Run validation, PDF extraction, and external AI calls outside database locks.
+    # Run validation, PDF extraction, and parser calls outside database locks.
     validated_pdf = validate_pdf_upload(
         filename=filename,
         content=content,
@@ -124,15 +157,19 @@ def parse_syllabus_pdf_to_draft(
         validated_pdf.content,
         ocr_provider=ocr_provider,
     )
-    raw_gemini_payload = gemini_client.extract_structure(
+    raw_parsed_payload = active_parser.extract_structure(
         course_code=course.code,
         course_title=course.title,
         page_count=extraction.page_count,
         extracted_text=extraction.extracted_text,
     )
     validated = validate_and_normalize_extraction(
-        raw_gemini_payload,
+        raw_parsed_payload,
         pdf_warnings=extraction.warnings,
+    )
+    combined_extraction_method = _combine_extraction_method(
+        extraction.extraction_method,
+        _resolve_parser_label(active_parser),
     )
 
     now_utc = now or datetime.now(timezone.utc)
@@ -174,7 +211,7 @@ def parse_syllabus_pdf_to_draft(
             filename=validated_pdf.safe_filename,
             file_hash_sha256=validated_pdf.file_hash_sha256,
             page_count=extraction.page_count,
-            extraction_method=extraction.extraction_method,
+            extraction_method=combined_extraction_method,
             detected_course_name=validated.detected_course_name,
             extracted_payload_json=draft_payload_json,
             status="PENDING",

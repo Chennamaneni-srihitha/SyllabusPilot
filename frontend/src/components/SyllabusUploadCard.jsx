@@ -37,9 +37,10 @@ export default function SyllabusUploadCard({
         1. Upload Syllabus PDF
       </h2>
       <p className="subtitle">
-        Upload a text-based PDF (up to 10 MB, 60 pages). Gemini extracts chapters
-        and topics into a temporary preview—nothing is saved until you review
-        and approve.
+        Upload a text-based syllabus PDF (up to 10 MB, 60 pages). SyllabusPilot
+        detects units, chapters, and topics locally without requiring an API key,
+        into a temporary preview—you can review, edit, rename, add, or remove
+        topics before anything is saved.
       </p>
 
       <form className="stack-form" onSubmit={handleSubmit}>
@@ -64,7 +65,7 @@ export default function SyllabusUploadCard({
 
         {isParsing && (
           <div className="status-banner" role="status" aria-live="polite">
-            Uploading PDF and analyzing syllabus structure with Gemini... Please
+            Uploading PDF and detecting units, chapters, and topics... Please
             wait.
           </div>
         )}

@@ -3,11 +3,13 @@ from datetime import datetime, timedelta, timezone
 import io
 
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 import pytest
 from sqlalchemy.orm import sessionmaker
 
+from app.config import Settings, settings
 from app.database import _build_engine, get_db, init_db
 from app.main import app
 from app.models.academic_task import AcademicTask
@@ -98,8 +100,8 @@ class FakeGeminiSyllabusClient:
 
 
 @pytest.fixture()
-def syllabus_client(tmp_path):
-    """TestClient + SessionLocal backed by isolated file-based WAL SQLite DB."""
+def syllabus_client(tmp_path, monkeypatch):
+    """TestClient + SessionLocal running local syllabus parsing by default without Gemini credentials."""
     db_file = tmp_path / "test_syllabus_api.db"
     test_engine = _build_engine(f"sqlite:///{db_file}")
     init_db(test_engine)
@@ -115,15 +117,18 @@ def syllabus_client(tmp_path):
         finally:
             db.close()
 
+    monkeypatch.setattr(settings, "syllabus_parser_mode", "local")
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
     fake_gemini = FakeGeminiSyllabusClient()
     app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[get_gemini_client] = lambda: fake_gemini
 
-    with TestClient(app) as client:
-        yield client, TestingSessionLocal, fake_gemini
-
-    app.dependency_overrides.clear()
-    test_engine.dispose()
+    try:
+        with TestClient(app) as client:
+            yield client, TestingSessionLocal, fake_gemini
+    finally:
+        app.dependency_overrides.clear()
+        test_engine.dispose()
 
 
 def _register_and_setup_course(
@@ -212,6 +217,7 @@ def test_parse_does_not_save_topics_and_enforces_ownership_and_pdf_errors(
     body = parsed.json()
     assert body["course_id"] == course_a
     assert body["filename"] == "cs301_syllabus.pdf"
+    assert body["extraction_method"] == "pypdf+local"
     assert len(body["file_hash_sha256"]) == 64
     assert len(body["topics"]) == 2
 
@@ -997,3 +1003,89 @@ def test_deleting_draft_preserves_import_audit_history_and_replay(syllabus_clien
     )
     assert replay.status_code == 200
     assert replay.json() == res.json()
+
+
+def test_syllabus_parser_mode_settings_validation():
+    default_cfg = Settings(_env_file=None)
+    assert default_cfg.syllabus_parser_mode == "local"
+    assert default_cfg.gemini_api_key == ""
+
+    normalized_cfg = Settings(
+        _env_file=None,
+        syllabus_parser_mode="  GEMINI ",
+        gemini_api_key="",
+    )
+    assert normalized_cfg.syllabus_parser_mode == "gemini"
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, syllabus_parser_mode="auto")
+
+
+def test_explicit_gemini_mode_uses_dependency_override_and_requires_key(
+    syllabus_client,
+    monkeypatch,
+):
+    client, _, fake_gemini = syllabus_client
+    headers, course_id = _register_and_setup_course(client, "Kai", "kai@example.com")
+    pdf_bytes = _make_text_pdf(
+        [
+            "CS301 Algorithms Syllabus",
+            "Unit 1: Asymptotic Complexity, Recurrence Proofs, and Master Theorem.",
+            "Unit 2: Binary Search Trees, Balanced Trees, and Graph Traversals.",
+        ]
+    )
+
+    monkeypatch.setattr(settings, "syllabus_parser_mode", "gemini")
+    app.dependency_overrides[get_gemini_client] = lambda: fake_gemini
+    try:
+        gemini_res = client.post(
+            f"/api/courses/{course_id}/syllabus/parse",
+            headers=headers,
+            files={"file": ("gemini.pdf", pdf_bytes, "application/pdf")},
+        )
+    finally:
+        app.dependency_overrides.pop(get_gemini_client, None)
+
+    assert gemini_res.status_code == 200
+    gemini_body = gemini_res.json()
+    assert gemini_body["extraction_method"] == "pypdf+gemini"
+    assert gemini_body["detected_course_name"] == "Algorithms & Data Structures"
+    assert len(gemini_body["topics"]) == 2
+
+    # Without an override or GEMINI_API_KEY in explicit gemini mode, server fails cleanly.
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    missing_key_res = client.post(
+        f"/api/courses/{course_id}/syllabus/parse",
+        headers=headers,
+        files={"file": ("gemini.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert missing_key_res.status_code == 503
+    assert missing_key_res.json()["detail"]["code"] == "AI_UNAVAILABLE"
+    assert (
+        missing_key_res.json()["detail"]["message"]
+        == "Gemini syllabus parsing is not configured on this server."
+    )
+
+
+def test_local_mode_policy_only_pdf_returns_no_topics_extracted(syllabus_client):
+    client, SessionLocal, _ = syllabus_client
+    headers, course_id = _register_and_setup_course(client, "Ria", "ria@example.com")
+    policy_pdf = _make_text_pdf(
+        [
+            "Grading Policy",
+            "Midterm Exam: 40%",
+            "Final Exam: 60%",
+            "Course Policies",
+            "Attendance is mandatory and late work receives zero credit.",
+        ]
+    )
+
+    res = client.post(
+        f"/api/courses/{course_id}/syllabus/parse",
+        headers=headers,
+        files={"file": ("policies.pdf", policy_pdf, "application/pdf")},
+    )
+    assert res.status_code == 422
+    assert res.json()["detail"]["code"] == "NO_TOPICS_EXTRACTED"
+    with SessionLocal() as db:
+        assert db.query(SyllabusParseDraft).filter(SyllabusParseDraft.course_id == course_id).count() == 0

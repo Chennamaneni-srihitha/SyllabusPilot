@@ -70,11 +70,14 @@ class ExtractedTopicSchema(BaseModel):
 
 
 class GeminiSyllabusPayload(BaseModel):
-    """Top-level structured JSON response expected from Gemini."""
+    """Top-level structured JSON response expected from syllabus parsers."""
 
     detected_course_name: str | None = None
     topics: list[ExtractedTopicSchema] = Field(default_factory=list)
     extraction_warnings: list[str] = Field(default_factory=list)
+
+
+ExtractedSyllabusPayload = GeminiSyllabusPayload
 
 
 # --- API Review & Import Schemas ---

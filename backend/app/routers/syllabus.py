@@ -11,9 +11,11 @@ from app.schemas.syllabus import (
     SyllabusParseResponse,
 )
 from app.services.gemini_client import GeminiSyllabusClient
+from app.services.local_syllabus_parser import LocalSyllabusParser
 from app.services.ocr_provider import OCRProvider, get_default_ocr_provider
 from app.services.syllabus_errors import SyllabusError
 from app.services.syllabus_import_service import (
+    SyllabusParser,
     import_approved_syllabus,
     list_syllabus_imports,
     parse_syllabus_pdf_to_draft,
@@ -24,8 +26,17 @@ router = APIRouter(tags=["Syllabus Parser"])
 
 
 def get_gemini_client() -> GeminiSyllabusClient:
-    """Dependency provider for the isolated Gemini syllabus client."""
+    """Dependency provider for the optional Gemini syllabus client."""
     return GeminiSyllabusClient()
+
+
+def get_syllabus_parser(
+    gemini_client: GeminiSyllabusClient = Depends(get_gemini_client),
+) -> SyllabusParser:
+    """Select the configured syllabus structure parser (defaults to local mode)."""
+    if settings.syllabus_parser_mode == "gemini":
+        return gemini_client
+    return LocalSyllabusParser()
 
 
 def get_ocr_provider() -> OCRProvider:
@@ -73,10 +84,10 @@ async def parse_course_syllabus(
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-    gemini_client: GeminiSyllabusClient = Depends(get_gemini_client),
+    syllabus_parser: SyllabusParser = Depends(get_syllabus_parser),
     ocr_provider: OCRProvider = Depends(get_ocr_provider),
 ):
-    """Upload a syllabus PDF, extract structured topics with Gemini, and return a review draft."""
+    """Upload a syllabus PDF, extract structured topics with the active parser, and return a draft."""
     max_bytes = settings.max_syllabus_pdf_mb * 1024 * 1024
     try:
         content = await _read_upload_bounded(file, max_bytes=max_bytes)
@@ -87,7 +98,7 @@ async def parse_course_syllabus(
             filename=file.filename,
             content=content,
             content_type=file.content_type,
-            gemini_client=gemini_client,
+            syllabus_parser=syllabus_parser,
             ocr_provider=ocr_provider,
         )
     except SyllabusError as exc:
